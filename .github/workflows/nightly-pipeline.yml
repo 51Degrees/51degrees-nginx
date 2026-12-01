@@ -17,8 +17,7 @@ jobs:
       repo-name: ${{ github.event.repository.name }}
       org-name: ${{ github.event.repository.owner.login }}
       dryrun: ${{ inputs.dryrun || false }}
-    secrets:
-      token: ${{ secrets.ACCESS_TOKEN }}
+    secrets: inherit
 
   SubmoduleUpdate:
     name: Nightly Submodule Update
@@ -27,8 +26,7 @@ jobs:
       repo-name: ${{ github.event.repository.name }}
       org-name: ${{ github.event.repository.owner.login }}
       dryrun: ${{ inputs.dryrun || false }}
-    secrets:
-      token: ${{ secrets.ACCESS_TOKEN }}
+    secrets: inherit
 
   PullRequests:
     if: ${{ !cancelled() }}
@@ -39,13 +37,7 @@ jobs:
       repo-name: ${{ github.event.repository.name }}
       org-name: ${{ github.event.repository.owner.login }}
       dryrun: ${{ inputs.dryrun || false }}
-    secrets:
-      token: ${{ secrets.ACCESS_TOKEN }}
-      DeviceDetection: ${{ secrets.DEVICE_DETECTION_KEY }}
-      DeviceDetectionUrl: ${{ secrets.DEVICE_DETECTION_URL }}
-      NginxKey: ${{ secrets.NGINX_PLUS_KEY }}
-      NginxCert: ${{ secrets.NGINX_PLUS_CERT }}
-      NginxJwtToken: ${{ secrets.NGINX_PLUS_JWT_TOKEN }}
+    secrets: inherit
 
   Publish:
     if: ${{ !cancelled() }}
@@ -56,10 +48,4 @@ jobs:
       repo-name: ${{ github.event.repository.name }}
       org-name: ${{ github.event.repository.owner.login }}
       dryrun: ${{ inputs.dryrun || false }}
-    secrets:
-      token: ${{ secrets.ACCESS_TOKEN }}
-      DeviceDetection: ${{ secrets.DEVICE_DETECTION_KEY }}
-      DeviceDetectionUrl: ${{ secrets.DEVICE_DETECTION_URL }}
-      NginxKey: ${{ secrets.NGINX_PLUS_KEY }}
-      NginxCert: ${{ secrets.NGINX_PLUS_CERT }}
-      NginxJwtToken: ${{ secrets.NGINX_PLUS_JWT_TOKEN }}
+    secrets: inherit
