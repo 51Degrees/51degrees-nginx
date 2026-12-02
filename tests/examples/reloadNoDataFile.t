@@ -3,7 +3,8 @@
 # Tests a reload of the device detection module onto a configuration with no
 # data file. The master keeps running and its new workers answer without
 # device detection. A reload back onto a configuration with the data file
-# gives device detection again.
+# gives device detection again. A reload NGINX rejects leaves the master and
+# the data set in use as they were, and the master then quits cleanly.
 
 ###############################################################################
 
@@ -11,6 +12,7 @@ use warnings;
 use strict;
 use File::Temp qw/ tempdir /;
 use IO::Socket::INET;
+use POSIX qw(WNOHANG);
 use Test::More;
 
 BEGIN { use FindBin; chdir($FindBin::Bin); }
@@ -54,15 +56,17 @@ sub read_text {
 }
 
 # Writes the configuration. With $noFile set it has no data file and no
-# match.
+# match. With $extraPort set a second server listens on that port.
 sub write_conf {
-	my ($noFile) = @_;
+	my ($noFile, $extraPort) = @_;
 	my $fileLine = $noFile ? '' : "51D_file_path $file;";
 	my $matchLine = $noFile ? '' : '51D_match_ua x-mobile IsMobile;';
+	my $extraServer = $extraPort ?
+		"server { listen 127.0.0.1:$extraPort; }" : '';
 	open my $conf, '>', "$dir/nginx.conf" or die "Can't open nginx.conf: $!";
 	print $conf <<EOF;
 $loadModule
-daemon on;
+daemon off;
 master_process on;
 worker_processes 1;
 pid $dir/nginx.pid;
@@ -80,6 +84,7 @@ http {
 			add_header x-mobile \$http_x_mobile;
 		}
 	}
+	$extraServer
 }
 EOF
 	close $conf or die "Can't close nginx.conf: $!";
@@ -126,16 +131,22 @@ sub alive {
 	return read_text("/proc/$pid/stat") =~ /^\d+ \(.*\) [^Z]/ ? 1 : 0;
 }
 
-plan(tests => 7);
+plan(tests => 10);
 
+# The master runs in the foreground as this test's child, so its exit status
+# can be read when it quits.
 write_conf(0);
-my ($code, $output) = control();
-my $master = wait_for($startSeconds, sub {
-	return read_text("$dir/nginx.pid") =~ /(\d+)/ ? $1 : 0;
-});
+my $master = fork();
+die "Can't fork: $!" unless defined $master;
+if ($master == 0) {
+	open STDOUT, '>>', "$dir/nginx.out";
+	open STDERR, '>&', \*STDOUT;
+	exec($nginx, '-p', "$dir/", '-c', "$dir/nginx.conf", '-e',
+		"$dir/nginx.log") or exit 127;
+}
 ok(wait_for($startSeconds, \&answered),
 	'With a data file: the device is detected')
-	or diag($output . read_text("$dir/nginx.log"));
+	or diag(read_text("$dir/nginx.out") . read_text("$dir/nginx.log"));
 
 write_conf(1);
 control('-s', 'reload');
@@ -157,9 +168,34 @@ ok(wait_for($startSeconds, \&answered),
 	or diag(read_text("$dir/nginx.log"));
 ok(alive($master), 'With the data file again: the same master');
 
+# A port another socket holds makes NGINX reject the configuration after the
+# module has read it.
+my $held = IO::Socket::INET->new(
+	LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1)
+	or die "Can't hold a port: $!";
+my $heldPort = $held->sockport();
+write_conf(0, $heldPort);
+control('-s', 'reload');
+ok(wait_for(60, sub {
+	return read_text("$dir/nginx.log") =~ /127\.0\.0\.1:$heldPort failed/;
+}), 'A rejected reload: NGINX gives the reason')
+	or diag(read_text("$dir/nginx.log"));
+ok(alive($master) && answered(),
+	'A rejected reload: the master and the data set in use carry on')
+	or diag(read_text("$dir/nginx.log"));
+close $held;
+
 control('-s', 'quit');
-wait_for(60, sub { return !-e "$dir/nginx.pid"; });
-kill('TERM', $master) if $master && -e "$dir/nginx.pid";
+my $status = wait_for(60, sub {
+	return waitpid($master, WNOHANG) == $master ? [$?] : 0;
+});
+if (!$status) {
+	kill('KILL', $master);
+	waitpid($master, 0);
+}
+ok($status && $status->[0] == 0, 'The master quits cleanly')
+	or diag(($status ? "Exit status $status->[0]. " : 'Still running. ') .
+		read_text("$dir/nginx.out") . read_text("$dir/nginx.log"));
 unlike(read_text("$dir/nginx.log"),
 	qr/ERROR: (Address|Leak)Sanitizer|runtime error/,
 	'No memory error');

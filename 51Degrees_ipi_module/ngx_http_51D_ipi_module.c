@@ -211,6 +211,11 @@ typedef struct {
 	                                        HighPerformance by default. */
 	ngx_http_51D_ipi_match_conf_t matchConf; /**< The match to carry out in
 	                                              this block's locations. */
+	ngx_shm_zone_t *shmZone;           /**< The shared memory zone for this
+	                                        configuration's data set.
+	                                        init_module uses it once NGINX
+	                                        has committed to this
+	                                        configuration. */
 } ngx_http_51D_ipi_main_conf_t;
 
 /**
@@ -445,18 +450,19 @@ ngx_http_51D_ipi_post_conf(ngx_conf_t *cf)
 	// where allocated size is rounded up.
 	size *= FIFTYONE_DEGREES_IPI_MEMORY_ADJUSTMENT;
 
-	ngx_http_51D_ipi_shm_resource_manager =
+	// The zone is kept with this configuration, as NGINX can still reject
+	// the configuration and free the zone. init_module moves the module to it.
+	fdmcf->shmZone =
 		ngx_shared_memory_add(
 			cf,
 			&resourceManagerName,
 			size,
 			&ngx_http_51D_ipi_module + tagOffset);
-	if (ngx_http_51D_ipi_shm_resource_manager == NULL) {
+	if (fdmcf->shmZone == NULL) {
 		// The reason has already been logged by ngx_shared_memory_add.
 		return NGX_ERROR;
 	}
-	ngx_http_51D_ipi_shm_resource_manager->init =
-		ngx_http_51D_ipi_init_shm_resource_manager;
+	fdmcf->shmZone->init = ngx_http_51D_ipi_init_shm_resource_manager;
 	return NGX_OK;
 }
 
@@ -664,8 +670,7 @@ ngx_http_51D_ipi_init_shm_resource_manager(
 {
 	ngx_slab_pool_t *shpool;
 	ResourceManager *resourceManager;
-	shpool =
-		(ngx_slab_pool_t *)ngx_http_51D_ipi_shm_resource_manager->shm.addr;
+	shpool = (ngx_slab_pool_t *)shm_zone->shm.addr;
 
 	// Allocate space for the resource manager.
 	resourceManager =
@@ -749,12 +754,11 @@ ngx_http_51D_ipi_init_module(ngx_cycle_t *cycle)
 	fdmcf = ngx_http_cycle_get_module_main_conf(
 		cycle, ngx_http_51D_ipi_module);
 
-	// Where this configuration has no data file, or no http block, post_conf
-	// leaves the zone of the configuration it replaces in place, so it is
-	// cleared here, which runs only once NGINX has committed to this one.
-	if (fdmcf == NULL || fdmcf->dataFile.len == 0) {
-		ngx_http_51D_ipi_shm_resource_manager = NULL;
-	}
+	// This runs only once NGINX has committed to this configuration, so the
+	// module moves to its zone here, or to none where it has no data file or
+	// no http block.
+	ngx_http_51D_ipi_shm_resource_manager =
+		fdmcf == NULL || fdmcf->dataFile.len == 0 ? NULL : fdmcf->shmZone;
 	if (ngx_http_51D_ipi_shm_resource_manager == NULL) {
 		ngx_http_51D_ipi_replace_loaded_manager(NULL);
 		return NGX_OK;
