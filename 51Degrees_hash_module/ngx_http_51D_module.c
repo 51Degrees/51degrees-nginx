@@ -2732,6 +2732,12 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 	ngx_str_t *userAgent;
 	const char *value;
 	size_t contentLength = 0;
+#if nginx_version >= 1023000
+	ngx_table_elt_t *cacheControl;
+#else
+	ngx_table_elt_t **cacheControls;
+	ngx_uint_t i;
+#endif
 
 	if (ngx_http_51D_shm_resource_manager == NULL ||
 		r->headers_in.headers.last == NULL) {
@@ -2840,8 +2846,10 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
 
 		// Send header. What the content handler or an upstream said about
-		// its body (status line, length, encoding, range, validators) is for
-		// a body that is not sent, and the value is sent whole.
+		// its body (status line, length, encoding, range, validators, how
+		// long it may be cached) is for a body that is not sent, and the
+		// value is sent whole. The location's own configuration sets how
+		// long the value may be cached.
 		r->headers_out.status = NGX_HTTP_OK;
 		ngx_str_null(&r->headers_out.status_line);
 		ngx_http_clear_content_length(r);
@@ -2857,7 +2865,28 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		ngx_http_clear_accept_ranges(r);
 		ngx_http_clear_last_modified(r);
 		ngx_http_clear_etag(r);
+		if (r->headers_out.expires != NULL) {
+			r->headers_out.expires->hash = 0;
+			r->headers_out.expires = NULL;
+		}
+#if nginx_version >= 1023000
+		for (cacheControl = r->headers_out.cache_control;
+			cacheControl != NULL;
+			cacheControl = cacheControl->next) {
+			cacheControl->hash = 0;
+		}
+		r->headers_out.cache_control = NULL;
+#else
+		cacheControls = r->headers_out.cache_control.elts;
+		for (i = 0; i < r->headers_out.cache_control.nelts; i++) {
+			cacheControls[i]->hash = 0;
+		}
+		r->headers_out.cache_control.nelts = 0;
+#endif
 		r->allow_ranges = 0;
+		// The value has no validators, so a conditional request is not
+		// checked against it and the value is always sent.
+		r->disable_not_modified = 1;
 	}
 	return ngx_http_next_header_filter(r);
 }

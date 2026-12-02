@@ -3,7 +3,8 @@
 # Tests what 51D_get_javascript_all serves in a location whose content comes
 # from an upstream that sends its body later, in two parts. The request gets
 # its own value once, with its length, as from a location that serves a file,
-# and none of the headers that describe the upstream's or the file's body.
+# and none of the headers that describe the upstream's or the file's body. A
+# conditional request gets the value too, as the value has no validators.
 
 ###############################################################################
 
@@ -24,7 +25,7 @@ select STDOUT; $| = 1;
 
 # PlatformName is in every data file, so the directive serves its value where
 # a script would be.
-my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(10)
+my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(15)
 	->write_file_expand('nginx.conf', <<'EOF');
 
 daemon off;
@@ -86,6 +87,17 @@ sub body {
 my $r = request('/script-static', $iphone);
 is(body($r), 'iOS', 'The value from a file is for the request');
 
+# A conditional request is not checked against the file, so the value is sent.
+foreach my $condition (
+	'If-Unmodified-Since: Fri, 01 Jan 2100 00:00:00 GMT',
+	'If-Unmodified-Since: Thu, 01 Jan 1970 00:00:00 GMT',
+	'If-Match: "nomatch"'
+) {
+	$r = http("GET /script-static HTTP/1.1\nHost: localhost\n"
+		. "Connection: close\nUser-Agent: $iphone\n$condition\n\n");
+	is(body($r), 'iOS', "$condition gives the value");
+}
+
 # A range of the file gives the whole value.
 $r = http("GET /script-static HTTP/1.1\nHost: localhost\nConnection: close\n"
 	. "User-Agent: $iphone\nRange: bytes=0-1\n\n");
@@ -113,6 +125,10 @@ unlike($r, qr/^Content-Encoding:/mi,
 unlike($r, qr/^ETag:/mi, 'The ETag of the upstream\'s body is not given');
 unlike($r, qr/^Last-Modified:/mi,
 	'The date of the upstream\'s body is not given');
+unlike($r, qr/^Cache-Control:/mi,
+	'How long the upstream\'s body may be cached is not given');
+unlike($r, qr/^Expires:/mi,
+	'When the upstream\'s body expires is not given');
 
 ###############################################################################
 
@@ -144,6 +160,8 @@ sub upstream_daemon {
 		print $client "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n"
 			. "Content-Encoding: gzip\r\nETag: \"upstream\"\r\n"
 			. "Last-Modified: Mon, 01 Dec 2025 00:00:00 GMT\r\n"
+			. "Cache-Control: public, max-age=3600\r\n"
+			. "Expires: Fri, 01 Jan 2100 00:00:00 GMT\r\n"
 			. "Connection: close\r\n\r\n";
 		my $release = $server->accept();
 		close $release;
