@@ -30,6 +30,22 @@ BeforeAll {
         'NGINX_PLUS_KEY', 'NGINX_PLUS_CERT', 'NGINX_PLUS_JWT_TOKEN'
     )
 
+    # Make options of earlier releases, each with the name that replaced it.
+    # The Makefile still reads them, so a customer's build script keeps
+    # working, and warns with the new name.
+    $script:OldNames = [ordered]@{
+        'FIFTYONEDEGREES_NGINX_VERSION' = '_51DEGREES_NGINX_VERSION'
+        'DONT_CLEAN_TESTS'              = '_51DEGREES_DONT_CLEAN_TESTS'
+        'FIFTYONEDEGREES_TEST_OUTPUT'   = '_51DEGREES_TEST_OUTPUT'
+        'STATIC_BUILD'                  = '_51DEGREES_STATIC_BUILD'
+        '51DEGREES_DD_PATH'             = '_51DEGREES_DD_PATH'
+        '51DEGREES_IPI_PATH'            = '_51DEGREES_IPI_PATH'
+        'FIFTYONEDEGREES_DATAFILE'      = '_51DEGREES_DD_PATH'
+        'FIFTYONEDEGREES_DATAFILE_IPI'  = '_51DEGREES_IPI_PATH'
+        'API'                           = '_51DEGREES_API'
+        'FIFTYONEDEGREES_FORMATTER'     = '_51DEGREES_TEST_OUTPUT'
+    }
+
     function script:Get-RepoFile ([string[]]$Pattern) {
         Push-Location $script:Repo
         try {
@@ -70,8 +86,23 @@ BeforeAll {
 }
 
 Describe 'The names the Makefile takes' {
-    It 'tests only _51DEGREES_ names with ifdef and ifndef' {
-        Find-OtherName $Makefile '^\s*ifn?def\s+(\w+)' | Should -BeNullOrEmpty
+    It 'tests only _51DEGREES_ names, and the names of earlier releases, with ifdef and ifndef' {
+        Find-OtherName $Makefile '^\s*ifn?def\s+(\w+)' |
+            Where-Object { -not $OldNames.Contains(($_ -split ': ')[-1]) } |
+            Should -BeNullOrEmpty
+    }
+
+    It 'warns with the new name wherever it reads a name of an earlier release' {
+        $text = $Makefile.Lines -join "`n"
+        $missing = foreach ($old in $OldNames.Keys) {
+            $new = $OldNames[$old]
+            $mapped = $text -cmatch ('\$\(call old-name,' + [regex]::Escape($old) +
+                ',' + [regex]::Escape($new) + '[,)]')
+            $warned = $text -cmatch ('\$\(warning ' + [regex]::Escape($old) +
+                ' is deprecated[^\n]*' + [regex]::Escape($new))
+            if (-not ($mapped -or $warned)) { $old }
+        }
+        $missing | Should -BeNullOrEmpty
     }
 
     It 'compares only _51DEGREES_ options with ifeq and ifneq' {
