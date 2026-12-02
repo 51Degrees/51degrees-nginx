@@ -49,8 +49,10 @@ endif
 TESTS := tests/51degrees.t tests/51degrees_own_match.t
 
 # A test run writes a JUnit report to the file _51DEGREES_TEST_OUTPUT names.
-# Without it, the results go to the terminal.
-ifdef _51DEGREES_TEST_OUTPUT
+# Without it, the results go to the terminal. FIFTYONEDEGREES_TEST_OUTPUT,
+# from earlier releases, wrote prove's own output to its file, so a value
+# mapped from it asks for no report format.
+ifneq (,$(filter command line environment environment override,$(origin _51DEGREES_TEST_OUTPUT)))
 	FORMATTER := --formatter TAP::Formatter::JUnit
 endif
 
