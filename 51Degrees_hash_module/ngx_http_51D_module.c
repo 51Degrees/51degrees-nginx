@@ -2355,17 +2355,18 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 					   matchConf[1]->headerCount +
 					   matchConf[2]->headerCount;
 
-	// C99 supports flexible array size.
+	// If no headers are specified in this location, tell nginx
+	// this handler is done. This comes before the list of headers is
+	// declared, because an array of variable length must not be empty.
+	if ((int)totalHeaderCount == 0) {
+		return NGX_DECLINED;
+	}
+
 	ngx_table_elt_t *h[totalHeaderCount];
 	memset(h, 0, totalHeaderCount * sizeof(ngx_table_elt_t *));
 
 	userAgent = ngx_http_51D_get_user_agent(r, NULL);
 
-	// If no headers are specified in this location, tell nginx
-	// this handler is done.
-	if ((int)totalHeaderCount == 0) {
-		return NGX_DECLINED;
-	}
 	// Look for single User-Agent matches, then multiple HTTP header
 	// matches. Single and multi matches are done separately to reuse
 	// a match instead of retrieving it multiple times. Start with
