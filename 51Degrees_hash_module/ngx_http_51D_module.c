@@ -2818,8 +2818,8 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 				FIFTYONE_DEGREES_MAX_STRING);
 		}
 
-		// The body is this request's value, kept in the request's pool, as
-		// the worker's value buffer serves every request on the worker.
+		// The body is a copy of this request's value in the request's pool,
+		// so the value cannot change after the header is sent.
 		value = fdmcf->valueString;
 		contentLength = ngx_strlen(value);
 		if (contentLength == 0 ||
@@ -2839,11 +2839,25 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		ctx->body.len = contentLength;
 		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
 
-		// Send header. Any length the content handler or an upstream gave
-		// is for a body that is not sent.
+		// Send header. What the content handler or an upstream said about
+		// its body (status line, length, encoding, range, validators) is for
+		// a body that is not sent, and the value is sent whole.
 		r->headers_out.status = NGX_HTTP_OK;
+		ngx_str_null(&r->headers_out.status_line);
 		ngx_http_clear_content_length(r);
 		r->headers_out.content_length_n = contentLength;
+		if (r->headers_out.content_encoding != NULL) {
+			r->headers_out.content_encoding->hash = 0;
+			r->headers_out.content_encoding = NULL;
+		}
+		if (r->headers_out.content_range != NULL) {
+			r->headers_out.content_range->hash = 0;
+			r->headers_out.content_range = NULL;
+		}
+		ngx_http_clear_accept_ranges(r);
+		ngx_http_clear_last_modified(r);
+		ngx_http_clear_etag(r);
+		r->allow_ranges = 0;
 	}
 	return ngx_http_next_header_filter(r);
 }

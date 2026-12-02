@@ -2,7 +2,8 @@
 
 # Tests what 51D_get_javascript_all serves in a location whose content comes
 # from an upstream that sends its body later, in two parts. The request gets
-# its own value once, with its length, as from a location that serves a file.
+# its own value once, with its length, as from a location that serves a file,
+# and none of the headers that describe the upstream's or the file's body.
 
 ###############################################################################
 
@@ -23,7 +24,7 @@ select STDOUT; $| = 1;
 
 # PlatformName is in every data file, so the directive serves its value where
 # a script would be.
-my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(5)
+my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(10)
 	->write_file_expand('nginx.conf', <<'EOF');
 
 daemon off;
@@ -85,12 +86,19 @@ sub body {
 my $r = request('/script-static', $iphone);
 is(body($r), 'iOS', 'The value from a file is for the request');
 
-# The upstream answers with its headers and holds its body back while another
-# request is served, then sends it.
+# A range of the file gives the whole value.
+$r = http("GET /script-static HTTP/1.1\nHost: localhost\nConnection: close\n"
+	. "User-Agent: $iphone\nRange: bytes=0-1\n\n");
+like($r, qr/^HTTP\/1\.1 200 /, 'A range of a file gives 200');
+is(body($r), 'iOS', 'A range of a file gives the whole value');
+
+# The upstream sends its headers at once and its body later, in two parts.
+# A request to another location is answered in the meantime.
 my $s = request('/script-upstream', $iphone, start => 1);
 select undef, undef, undef, 2;
 $r = request('/match', $firefox);
-like($r, qr/^x-platform: Windows\r$/m, 'Another request is served meanwhile');
+like($r, qr/^x-platform: Windows\r$/m,
+	'A request to another location gets its own value');
 IO::Socket::INET->new(Proto => 'tcp', PeerAddr => '127.0.0.1:8082')
 	or die "Can't let the upstream go: $!\n";
 $r = Test::Nginx::http_end($s);
@@ -100,6 +108,11 @@ is($values, 1, 'The value behind an upstream is served once');
 is($body, 'iOS', 'The value behind an upstream is for the request');
 like($r, qr/^Content-Length: 3\r$/mi,
 	'The length behind an upstream is that of the value');
+unlike($r, qr/^Content-Encoding:/mi,
+	'The encoding of the upstream\'s body is not given');
+unlike($r, qr/^ETag:/mi, 'The ETag of the upstream\'s body is not given');
+unlike($r, qr/^Last-Modified:/mi,
+	'The date of the upstream\'s body is not given');
 
 ###############################################################################
 
@@ -129,6 +142,8 @@ sub upstream_daemon {
 			next;
 		}
 		print $client "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n"
+			. "Content-Encoding: gzip\r\nETag: \"upstream\"\r\n"
+			. "Last-Modified: Mon, 01 Dec 2025 00:00:00 GMT\r\n"
 			. "Connection: close\r\n\r\n";
 		my $release = $server->accept();
 		close $release;
