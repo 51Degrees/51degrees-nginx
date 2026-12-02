@@ -743,6 +743,7 @@ ngx_http_51D_ipi_init_module(ngx_cycle_t *cycle)
 {
 	ngx_http_51D_ipi_main_conf_t *fdmcf;
 	ngx_slab_pool_t *shpool;
+	StatusCode status;
 
 	// Get module main config.
 	fdmcf = ngx_http_cycle_get_module_main_conf(
@@ -774,20 +775,28 @@ ngx_http_51D_ipi_init_module(ngx_cycle_t *cycle)
 	ngx_shmtx_lock(&shpool->mutex);
 	ngx_http_51D_ipi_worker_count =
 		(ngx_atomic_t *)ngx_http_51D_ipi_shm_alloc(sizeof(ngx_atomic_t));
-	ngx_atomic_cmp_set(ngx_http_51D_ipi_worker_count, 0, 0);
+	if (ngx_http_51D_ipi_worker_count == NULL) {
+		status = INSUFFICIENT_MEMORY;
+	}
+	else {
+		ngx_atomic_cmp_set(ngx_http_51D_ipi_worker_count, 0, 0);
 
-	// Need to determine the ConfigIpi at this point
-	ConfigIpi config = get_config_ipi(fdmcf);
-	PropertiesRequired properties = get_properties_ipi(fdmcf);
+		// Need to determine the ConfigIpi at this point
+		ConfigIpi config = get_config_ipi(fdmcf);
+		PropertiesRequired properties = get_properties_ipi(fdmcf);
 
-	EXCEPTION_CREATE;
-	IpiInitManagerFromFile(
-		fdmcf->resourceManager,
-		&config,
-		&properties,
-		(const char *)fdmcf->dataFile.data,
-		exception
-	);
+		EXCEPTION_CREATE;
+		status = IpiInitManagerFromFile(
+			fdmcf->resourceManager,
+			&config,
+			&properties,
+			(const char *)fdmcf->dataFile.data,
+			exception
+		);
+		if (status == SUCCESS && EXCEPTION_FAILED) {
+			status = exception->status;
+		}
+	}
 	// Release lock
 	ngx_shmtx_unlock(&shpool->mutex);
 
@@ -798,10 +807,10 @@ ngx_http_51D_ipi_init_module(ngx_cycle_t *cycle)
 	MallocAligned = MemoryStandardMallocAligned;
 	FreeAligned = MemoryStandardFreeAligned;
 
-	if (EXCEPTION_FAILED) {
+	if (status != SUCCESS) {
 		return report_status(
 			cycle->log,
-			exception->status,
+			status,
 			(const char *)fdmcf->dataFile.data);
 	}
 
