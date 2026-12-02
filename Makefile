@@ -46,7 +46,7 @@ else
 	CLEANTESTS := 0
 endif
 
-TESTS := tests/51degrees.t tests/51degrees_own_match.t
+TESTS := tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_script_upstream.t
 
 # A test run writes a JUnit report to the file _51DEGREES_TEST_OUTPUT names.
 # Without it, the results go to the terminal. FIFTYONEDEGREES_TEST_OUTPUT,
