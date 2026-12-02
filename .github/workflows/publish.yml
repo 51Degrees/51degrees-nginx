@@ -6,6 +6,10 @@ on:
       dryrun:
         type: boolean
         default: false
+      allow-version-bump:
+        description: 'Publish even though the version moves the major or minor place.'
+        type: boolean
+        default: false
 
 jobs:
   Publish:
@@ -16,4 +20,5 @@ jobs:
       org-name: ${{ github.event.repository.owner.login }}
       dryrun: ${{ inputs.dryrun || false }}
       cache-assets: true
+      allow-version-bump: ${{ inputs.allow-version-bump || false }}
     secrets: inherit

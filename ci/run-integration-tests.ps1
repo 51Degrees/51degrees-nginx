@@ -13,6 +13,7 @@ try {
 
     # Disable leak checks here, as they are for the unit tests.
     $env:ASAN_OPTIONS="detect_odr_violation=0:detect_leaks=0"
+    $env:UBSAN_OPTIONS="print_stacktrace=1"
 
     Write-Host "Setting up the JavaScript example"
     # Copy the example config

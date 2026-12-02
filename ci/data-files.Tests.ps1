@@ -119,9 +119,13 @@ Describe 'The data file the Docker example loads in CI' {
             Should -BeNullOrEmpty
     }
 
-    It 'is fetched by the fetch-assets action and put in the build context' {
+    It 'is restored from the shared copy by the fetch-assets action and put in the build context' {
         $Workflow | Should -Match 'uses: 51Degrees/common-ci/actions/fetch-assets@'
-        $Workflow | Should -Match '(?m)^\s+cache: true\s*$'
+        # The action restores common-ci's one shared copy. Its cache and lazy
+        # inputs and the data file license are for the cloud service alone,
+        # which downloads its own.
+        $Workflow | Should -Not -Match '(?m)^\s+(cache|lazy):'
+        $Workflow | Should -Not -Match '_51DEGREES_LICENSE_KEY'
         # A cache restore of its own finds nothing for many runs and leaves
         # the image to download the file.
         $Workflow | Should -Not -Match 'actions/cache'

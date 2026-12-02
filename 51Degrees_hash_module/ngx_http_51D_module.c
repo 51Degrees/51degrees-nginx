@@ -1285,6 +1285,7 @@ static ngx_http_51D_data_to_set *getRespHeader(
 		if (ngx_strcmp(headerName, header->headerName.data) == 0) {
 			return header;
 		}
+		header = header->next;
 	}
 	return NULL;
 }
@@ -1388,7 +1389,7 @@ initRespHeaders(
 			(*respHeaderPtr)->propertyCount = 0;
 			(*respHeaderPtr)->property =
 				(ngx_str_t **)ngx_palloc(cycle->pool, propertyCounts[i] * sizeof(ngx_str_t *));
-			if (fdmcf->setRespHeader[i].property == NULL) {
+			if ((*respHeaderPtr)->property == NULL) {
 				report_insufficient_memory_status(cycle->log);
 				return NGX_ERROR;
 			}
@@ -2354,17 +2355,18 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 					   matchConf[1]->headerCount +
 					   matchConf[2]->headerCount;
 
-	// C99 supports flexible array size.
+	// If no headers are specified in this location, tell nginx
+	// this handler is done. This comes before the list of headers is
+	// declared, because an array of variable length must not be empty.
+	if ((int)totalHeaderCount == 0) {
+		return NGX_DECLINED;
+	}
+
 	ngx_table_elt_t *h[totalHeaderCount];
 	memset(h, 0, totalHeaderCount * sizeof(ngx_table_elt_t *));
 
 	userAgent = ngx_http_51D_get_user_agent(r, NULL);
 
-	// If no headers are specified in this location, tell nginx
-	// this handler is done.
-	if ((int)totalHeaderCount == 0) {
-		return NGX_DECLINED;
-	}
 	// Look for single User-Agent matches, then multiple HTTP header
 	// matches. Single and multi matches are done separately to reuse
 	// a match instead of retrieving it multiple times. Start with

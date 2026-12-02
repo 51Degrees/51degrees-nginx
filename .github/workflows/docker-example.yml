@@ -32,14 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # The data file the image loads comes from the fetch-assets action,
-      # which restores it from the asset cache or else fetches it and caches
-      # it, so the image build never downloads it.
-      - name: Fetch the data file the image loads
+      # The data file the image loads comes from the one shared copy that
+      # common-ci's Nightly Shared Assets workflow downloads each day,
+      # restored by the fetch-assets action, so the image build never
+      # downloads it.
+      - name: Restore the data file the image loads
         uses: 51Degrees/common-ci/actions/fetch-assets@main
         with:
           assets: 51Degrees-LiteV4.1.hash
-          cache: true
 
       # The Dockerfile uses a copy of the data file it finds beside it.
       - name: Put the data file in the build context
