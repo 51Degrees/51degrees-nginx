@@ -1285,6 +1285,7 @@ static ngx_http_51D_data_to_set *getRespHeader(
 		if (ngx_strcmp(headerName, header->headerName.data) == 0) {
 			return header;
 		}
+		header = header->next;
 	}
 	return NULL;
 }
@@ -1388,7 +1389,7 @@ initRespHeaders(
 			(*respHeaderPtr)->propertyCount = 0;
 			(*respHeaderPtr)->property =
 				(ngx_str_t **)ngx_palloc(cycle->pool, propertyCounts[i] * sizeof(ngx_str_t *));
-			if (fdmcf->setRespHeader[i].property == NULL) {
+			if ((*respHeaderPtr)->property == NULL) {
 				report_insufficient_memory_status(cycle->log);
 				return NGX_ERROR;
 			}
