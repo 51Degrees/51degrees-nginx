@@ -241,9 +241,12 @@ my $reloadOutput = `$control -s reload 2>&1`;
 ok(wait_for($reloadSeconds, sub {
 	return read_log() =~ /\(SIGHUP\) received.*reconfiguring/ ? 1 : 0;
 }), 'Reload: the master takes the reload') or diag($reloadOutput);
+# The start-up notice names the same link, so the wait is for the reload's
+# own message.
 my $logged = wait_for($reloadSeconds, sub {
 	my $text = read_log();
-	return $text =~ /51Degrees.*\Q$link\E/ ? $text : '';
+	return $text =~ /51Degrees.*not in the correct format.*\Q$link\E/
+		? $text : '';
 });
 like($logged, qr/51Degrees.*\Q$link\E/,
 	'Reload: logs a message naming the file') or diag(read_log());
@@ -272,7 +275,10 @@ ok($master && kill(0, $master) && ask_name() eq $before,
 close $held;
 
 `$control -s quit 2>&1`;
-wait_for($reloadSeconds, sub { return !-e $pidFile; });
-ok(!-e $pidFile, 'Reload: NGINX stops') or ($master and kill('TERM', $master));
+# NGINX removes the pid file before the modules' exit steps run, so the test
+# waits for the master process itself to end before it reads the log.
+wait_for($reloadSeconds, sub { return !($master && kill(0, $master)); });
+ok(!-e $pidFile && !($master && kill(0, $master)), 'Reload: NGINX stops')
+	or ($master and kill('TERM', $master));
 unlike(read_log(), qr/ERROR: (Address|Leak)Sanitizer/,
 	'Reload: no memory error');
