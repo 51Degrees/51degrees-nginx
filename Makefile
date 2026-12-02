@@ -1,3 +1,38 @@
+# Names from earlier releases. A build script that still uses one of them
+# keeps working, and make warns with the name to use instead. Where both
+# names are set, the _51DEGREES_ name is used. The arguments are the old
+# name, the new name and any text that goes before the old name's value.
+define old-name
+ifdef $(1)
+ifndef $(2)
+$$(warning $(1) is deprecated and will be removed in a future release. Use $(2) instead.)
+$(2) := $(3)$$($(1))
+else
+$$(warning $(1) is ignored, because $(2) is also set. Use $(2) only.)
+endif
+endif
+endef
+
+$(eval $(call old-name,FIFTYONEDEGREES_NGINX_VERSION,_51DEGREES_NGINX_VERSION))
+$(eval $(call old-name,DONT_CLEAN_TESTS,_51DEGREES_DONT_CLEAN_TESTS))
+$(eval $(call old-name,FIFTYONEDEGREES_TEST_OUTPUT,_51DEGREES_TEST_OUTPUT))
+$(eval $(call old-name,STATIC_BUILD,_51DEGREES_STATIC_BUILD))
+$(eval $(call old-name,51DEGREES_DD_PATH,_51DEGREES_DD_PATH))
+$(eval $(call old-name,51DEGREES_IPI_PATH,_51DEGREES_IPI_PATH))
+# These two named a file in the data folders.
+$(eval $(call old-name,FIFTYONEDEGREES_DATAFILE,_51DEGREES_DD_PATH,$(CURDIR)/cxx/data/device-detection/))
+$(eval $(call old-name,FIFTYONEDEGREES_DATAFILE_IPI,_51DEGREES_IPI_PATH,$(CURDIR)/cxx/data/ip-intelligence/))
+
+# API chose the module on the make command line for every target, and from
+# the environment too for test, as _51DEGREES_API does. override keeps the
+# value from the default set below.
+ifneq (,$(or $(filter command line,$(origin API)),$(filter test,$(firstword $(MAKECMDGOALS)))))
+$(eval $(call old-name,API,_51DEGREES_API))
+ifeq (file,$(origin _51DEGREES_API))
+override _51DEGREES_API := $(_51DEGREES_API)
+endif
+endif
+
 # The NGINX version to build, the first in ci/options.json, unless
 # _51DEGREES_NGINX_VERSION names another in the environment or on the make
 # command line.
@@ -17,6 +52,18 @@ TESTS := tests/51degrees.t tests/51degrees_own_match.t
 # Without it, the results go to the terminal.
 ifdef _51DEGREES_TEST_OUTPUT
 	FORMATTER := --formatter TAP::Formatter::JUnit
+endif
+
+# FIFTYONEDEGREES_FORMATTER, from earlier releases, gave prove its formatter.
+# It is still used unless _51DEGREES_TEST_OUTPUT itself is set, which asks
+# for the JUnit report.
+ifdef FIFTYONEDEGREES_FORMATTER
+ifeq (,$(filter command line environment environment override,$(origin _51DEGREES_TEST_OUTPUT)))
+$(warning FIFTYONEDEGREES_FORMATTER is deprecated and will be removed in a future release. Set _51DEGREES_TEST_OUTPUT to the report file instead, which writes a JUnit report.)
+	FORMATTER := $(FIFTYONEDEGREES_FORMATTER)
+else
+$(warning FIFTYONEDEGREES_FORMATTER is ignored, because _51DEGREES_TEST_OUTPUT is also set. Use _51DEGREES_TEST_OUTPUT only.)
+endif
 endif
 
 

@@ -339,6 +339,21 @@ Every setting this repository reads is named `_51DEGREES_<NAME>`. Each one can b
 |`_51DEGREES_DONT_CLEAN_TESTS` *|When set, `make clean` keeps the NGINX tests downloaded into `tests/nginx-tests`.|
 |`_51DEGREES_WARNINGS_AS_ERRORS` *|When `true`, in any case, a warning stops the build, as in 51Degrees' own builds. Otherwise the build shows its warnings and goes on.|
 
+The names earlier releases used still work, and make warns with the name to use instead. Where both are set, the `_51DEGREES_` name is used. The earlier names will be removed in a future release.
+
+|Earlier name|Name to use|
+|----|-------------|
+|`FIFTYONEDEGREES_NGINX_VERSION`|`_51DEGREES_NGINX_VERSION`|
+|`STATIC_BUILD`|`_51DEGREES_STATIC_BUILD`|
+|`API`|`_51DEGREES_API`|
+|`DONT_CLEAN_TESTS`|`_51DEGREES_DONT_CLEAN_TESTS`|
+|`FIFTYONEDEGREES_TEST_OUTPUT`|`_51DEGREES_TEST_OUTPUT`|
+|`FIFTYONEDEGREES_FORMATTER`|`_51DEGREES_TEST_OUTPUT`, which writes a JUnit report|
+|`51DEGREES_DD_PATH`|`_51DEGREES_DD_PATH`|
+|`51DEGREES_IPI_PATH`|`_51DEGREES_IPI_PATH`|
+|`FIFTYONEDEGREES_DATAFILE`|`_51DEGREES_DD_PATH`, with the path to the file|
+|`FIFTYONEDEGREES_DATAFILE_IPI`|`_51DEGREES_IPI_PATH`, with the path to the file|
+
 The Docker example in `examples/curl` takes the build arguments `_51DEGREES_REPOSITORY`, `_51DEGREES_BRANCH`, `_51DEGREES_COMMIT`, and `_51DEGREES_NGINX_VERSION`, which name what the image builds. Its workflow allows `_51DEGREES_START_SECONDS` for the image to answer.
 
 The browser test of the JavaScript example takes the address of the page in `_51DEGREES_EXAMPLE_URL`, which the shared browser test suite reads.
