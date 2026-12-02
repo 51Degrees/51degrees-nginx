@@ -347,6 +347,12 @@ typedef struct {
                                                        properties. */
 	ngx_http_51D_match_conf_t matchConf;          /**< The match to carry out in
 	                                                   this block's locations. */
+	ngx_shm_zone_t *shmZone;                      /**< The shared memory zone
+	                                                   for this configuration's
+	                                                   data set. init_module
+	                                                   uses it once NGINX has
+	                                                   committed to this
+	                                                   configuration. */
 } ngx_http_51D_main_conf_t;
 
 /**
@@ -604,7 +610,9 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 		&properties,
 		(const char *)fdmcf->dataFile.data,
 		exception);
-	if ((int)size < 1 || EXCEPTION_FAILED) {
+	// The size is compared as a size_t, because a data set of 2 GB or more
+	// does not fit an int.
+	if (size == 0 || EXCEPTION_FAILED) {
 		// If there was a problem, throw an error.
 		return report_status(
 			cf->cycle->log,
@@ -620,18 +628,19 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 	// where allocated size is rounded up.
 	size *= FIFTYONE_DEGREES_MEMORY_ADJUSTMENT;
 
-	ngx_http_51D_shm_resource_manager =
+	// The zone is kept with this configuration, as NGINX can still reject
+	// the configuration and free the zone. init_module moves the module to it.
+	fdmcf->shmZone =
 		ngx_shared_memory_add(
 			cf,
 			&resourceManagerName,
 			size,
 			&ngx_http_51D_module + tagOffset);
-	if (ngx_http_51D_shm_resource_manager == NULL) {
+	if (fdmcf->shmZone == NULL) {
 		// The reason has already been logged by ngx_shared_memory_add.
 		return NGX_ERROR;
 	}
-	ngx_http_51D_shm_resource_manager->init =
-		ngx_http_51D_init_shm_resource_manager;
+	fdmcf->shmZone->init = ngx_http_51D_init_shm_resource_manager;
 	return NGX_OK;
 }
 
@@ -881,7 +890,7 @@ ngx_http_51D_init_shm_resource_manager(ngx_shm_zone_t *shm_zone, void *data)
 {
 	ngx_slab_pool_t *shpool;
 	ResourceManager *resourceManager;
-	shpool = (ngx_slab_pool_t *) ngx_http_51D_shm_resource_manager->shm.addr;
+	shpool = (ngx_slab_pool_t *) shm_zone->shm.addr;
 
 	// Allocate space for the resource manager.
 	resourceManager = 
@@ -919,10 +928,16 @@ ngx_http_51D_init_module(ngx_cycle_t *cycle)
 {
 	ngx_http_51D_main_conf_t *fdmcf;
 	ngx_slab_pool_t *shpool;
+	StatusCode status;
 
 	// Get module main config.
 	fdmcf = ngx_http_cycle_get_module_main_conf(cycle, ngx_http_51D_module);
 
+	// This runs only once NGINX has committed to this configuration, so the
+	// module moves to its zone here, or to none where it has no data file or
+	// no http block.
+	ngx_http_51D_shm_resource_manager =
+		fdmcf == NULL || fdmcf->dataFile.len == 0 ? NULL : fdmcf->shmZone;
 	if (ngx_http_51D_shm_resource_manager == NULL) {
 		return NGX_OK;
 	}
@@ -941,35 +956,44 @@ ngx_http_51D_init_module(ngx_cycle_t *cycle)
 	ngx_shmtx_lock(&shpool->mutex);
 	ngx_http_51D_worker_count =
 		(ngx_atomic_t *)ngx_http_51D_shm_alloc(sizeof(ngx_atomic_t));
-	ngx_atomic_cmp_set(ngx_http_51D_worker_count, 0, 0);
+	if (ngx_http_51D_worker_count == NULL) {
+		status = INSUFFICIENT_MEMORY;
+	}
+	else {
+		ngx_atomic_cmp_set(ngx_http_51D_worker_count, 0, 0);
 
-	// Need to determine the ConfigHash at this point
-	ConfigHash config = get_config_hash(fdmcf);
-	PropertiesRequired properties = get_properties_hash(fdmcf);
+		// Need to determine the ConfigHash at this point
+		ConfigHash config = get_config_hash(fdmcf);
+		PropertiesRequired properties = get_properties_hash(fdmcf);
 
-	EXCEPTION_CREATE;
-	HashInitManagerFromFile(
-		fdmcf->resourceManager,
-		&config,
-		&properties,
-		(const char *)fdmcf->dataFile.data,
-		exception
-	);
+		EXCEPTION_CREATE;
+		status = HashInitManagerFromFile(
+			fdmcf->resourceManager,
+			&config,
+			&properties,
+			(const char *)fdmcf->dataFile.data,
+			exception
+		);
+		if (status == SUCCESS && EXCEPTION_FAILED) {
+			status = exception->status;
+		}
+	}
 	// Release lock
 	ngx_shmtx_unlock(&shpool->mutex);
 
-	if (EXCEPTION_FAILED) {
-		return report_status(
-			cycle->log,
-			exception->status,
-			(const char *)fdmcf->dataFile.data);
-	}
 	// Reset the malloc and free functions as nothing else should be allocated
 	// in the shared memory zone.
 	Malloc = MemoryStandardMalloc;
 	Free = MemoryStandardFree;
 	MallocAligned = MemoryStandardMallocAligned;
 	FreeAligned = MemoryStandardFreeAligned;
+
+	if (status != SUCCESS) {
+		return report_status(
+			cycle->log,
+			status,
+			(const char *)fdmcf->dataFile.data);
+	}
 
 	return NGX_OK;
 }
@@ -1685,7 +1709,9 @@ get_evidence_from_query_string_base(ngx_http_request_t *r, ngx_str_t *variableNa
 		variableName->data,
 		variableName->len);
 	variable = ngx_http_get_variable(r, variableName, variableNameHash);
-	if (variable->not_found == 0 && (int)variable->len > 0) {
+	if (variable != NULL &&
+		variable->not_found == 0 &&
+		(int)variable->len > 0) {
 		evidence = (ngx_str_t *)ngx_palloc(r->pool, sizeof(ngx_str_t));
 		if (evidence == NULL) {
 			report_insufficient_memory_status(r->connection->log);
