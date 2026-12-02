@@ -169,7 +169,8 @@ ok(wait_for($startSeconds, \&answered),
 ok(alive($master), 'With the data file again: the same master');
 
 # A port another socket holds makes NGINX reject the configuration after the
-# module has read it.
+# module has read it. NGINX tries the port again for a few seconds, so the
+# port is held until NGINX has given up.
 my $held = IO::Socket::INET->new(
 	LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1)
 	or die "Can't hold a port: $!";
@@ -177,7 +178,9 @@ my $heldPort = $held->sockport();
 write_conf(0, $heldPort);
 control('-s', 'reload');
 ok(wait_for(60, sub {
-	return read_text("$dir/nginx.log") =~ /127\.0\.0\.1:$heldPort failed/;
+	my $log = read_text("$dir/nginx.log");
+	return $log =~ /127\.0\.0\.1:$heldPort failed/ &&
+		$log =~ /still could not bind\(\)/;
 }), 'A rejected reload: NGINX gives the reason')
 	or diag(read_text("$dir/nginx.log"));
 ok(alive($master) && answered(),
