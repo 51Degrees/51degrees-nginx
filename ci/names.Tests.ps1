@@ -17,7 +17,7 @@ BeforeAll {
     # make, the shell and GitHub Actions.
     $script:Tools = @(
         'TEST_NGINX_BINARY', 'TEST_NGINX_GLOBALS', 'TEST_NGINX_GLOBALS_HTTP',
-        'ALLOW_PASSING_TODOS', 'ASAN_OPTIONS', 'LSAN_OPTIONS', 'MAKELEVEL',
+        'ALLOW_PASSING_TODOS', 'ASAN_OPTIONS', 'LSAN_OPTIONS', 'UBSAN_OPTIONS', 'MAKELEVEL',
         'PATH', 'PWD', 'BASH_SOURCE', 'GITHUB_TOKEN'
     )
 

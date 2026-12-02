@@ -278,9 +278,12 @@ all-versions:
 		mv build/modules/ngx_http_51D_module.so modules/ngx_http_51D_hash_module-$(version).so; \
 		mv build/modules/ngx_http_51D_ipi_module.so modules/ngx_http_51D_ipi_module-$(version).so;)
 
+# The sanitizer build checks for undefined behaviour as well as for memory
+# errors, and stops at the first undefined behaviour, so a test that meets
+# it fails.
 set-mem:
-	$(eval MEM_CC_FLAGS := -O0 -g -fsanitize=address)
-	$(eval MEM_LD_FLAGS := -g -fsanitize=address)
+	$(eval MEM_CC_FLAGS := -O0 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+	$(eval MEM_LD_FLAGS := -g -fsanitize=address,undefined)
 
 mem-check: set-mem install
 	
@@ -300,7 +303,7 @@ test-examples: test-prep data-file-dd data-file-ipi
 ifeq (,$(wildcard $(FULLPATH)/nginx))
 	$(error Local binary must be built first (use "make install"))
 else
-	$(eval CMD := TEST_NGINX_BINARY="$(FULLPATH)/nginx" _51DEGREES_DD_PATH="$(FILEPATH)" _51DEGREES_IPI_PATH="$(FILEPATH_IPI)" ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=suppressions=suppressions.txt prove $(FORMATTER) -v $(EXAMPLE_TESTS) :: $(DATAFILE))
+	$(eval CMD := TEST_NGINX_BINARY="$(FULLPATH)/nginx" _51DEGREES_DD_PATH="$(FILEPATH)" _51DEGREES_IPI_PATH="$(FILEPATH_IPI)" ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=suppressions=suppressions.txt UBSAN_OPTIONS=print_stacktrace=1 prove $(FORMATTER) -v $(EXAMPLE_TESTS) :: $(DATAFILE))
 ifdef _51DEGREES_TEST_OUTPUT
 	$(CMD) > $(_51DEGREES_TEST_OUTPUT)
 else
@@ -312,7 +315,7 @@ test: test-prep data-file-dd
 ifeq (,$(wildcard $(FULLPATH)/nginx))
 	$(error Local binary must be built first (use "make install"))
 else
-	$(eval CMD := TEST_NGINX_BINARY="$(FULLPATH)/nginx" TEST_NGINX_GLOBALS="$(LOAD_MODULE)" TEST_NGINX_GLOBALS_HTTP="51D_file_path $(FILEPATH);" ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=suppressions=suppressions.txt prove $(FORMATTER) -v $(TESTS) :: $(DATAFILE))
+	$(eval CMD := TEST_NGINX_BINARY="$(FULLPATH)/nginx" TEST_NGINX_GLOBALS="$(LOAD_MODULE)" TEST_NGINX_GLOBALS_HTTP="51D_file_path $(FILEPATH);" ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=suppressions=suppressions.txt UBSAN_OPTIONS=print_stacktrace=1 prove $(FORMATTER) -v $(TESTS) :: $(DATAFILE))
 ifdef _51DEGREES_TEST_OUTPUT
 	$(CMD) > $(_51DEGREES_TEST_OUTPUT)
 else
