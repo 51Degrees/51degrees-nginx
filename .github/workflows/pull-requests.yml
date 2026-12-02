@@ -10,6 +10,10 @@ on:
         description: 'Build every configuration, not only those the changes need'
         type: boolean
         default: false
+      prs:
+        description: 'Comma-separated pull request numbers to build, drafts included. A run given a list never merges.'
+        type: string
+        default: ''
 
 jobs:
   PullRequests:
@@ -18,7 +22,8 @@ jobs:
     with:
       repo-name: ${{ github.event.repository.name }}
       org-name: ${{ github.event.repository.owner.login }}
-      dryrun: ${{ inputs.dryrun || false }}
+      dryrun: ${{ inputs.dryrun || inputs.prs != '' }}
+      prs: ${{ inputs.prs }}
       cache-assets: true
       # Each pull request is built on the configurations its changes need,
       # as ci/select-options.ps1 chooses, and one that fails does not cancel
