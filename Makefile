@@ -210,6 +210,16 @@ configure: build
 	--sbin-path=$(CURDIR) \
 	--conf-path="nginx.conf" \
 	--with-http_sub_module
+	# NGINX's configure has no setting for one module's compiler options, so
+	# the sanitizer build adds them to the rules it wrote for the modules'
+	# sources, which build objects under objs/addon, and stops if there are
+	# none.
+	if [ -n "$(MEM_MODULE_CC_FLAGS)" ]; then \
+		cd $(CURDIR)/vendor/nginx-$(_51DEGREES_NGINX_VERSION) && \
+		sed -i '/^objs\/addon\//,/^$$/ s/\$$(CFLAGS)/$$(CFLAGS) $(MEM_MODULE_CC_FLAGS)/' objs/Makefile && \
+		grep -q -F -e '$(MEM_MODULE_CC_FLAGS)' objs/Makefile || \
+		{ echo "objs/Makefile has no rule for the modules' sources."; exit 1; }; \
+	fi
 
 configure-no-module: clean
 	if [ ! -d "vendor/nginx-$(_51DEGREES_NGINX_VERSION)" ]; then $(MAKE) get-source; fi
@@ -278,12 +288,16 @@ all-versions:
 		mv build/modules/ngx_http_51D_module.so modules/ngx_http_51D_hash_module-$(version).so; \
 		mv build/modules/ngx_http_51D_ipi_module.so modules/ngx_http_51D_ipi_module-$(version).so;)
 
-# The sanitizer build checks for undefined behaviour as well as for memory
-# errors, and stops at the first undefined behaviour, so a test that meets
-# it fails.
+# The sanitizer build. NGINX and the modules are built with the address
+# sanitizer. The modules' own sources, and the cxx sources they copy, are
+# also built with the undefined behaviour sanitizer, which stops at the
+# first undefined behaviour so the test that met it fails. NGINX's own
+# sources are left out of that check, as their undefined behaviour is
+# NGINX's to fix and would stop every test.
 set-mem:
-	$(eval MEM_CC_FLAGS := -O0 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+	$(eval MEM_CC_FLAGS := -O0 -g -fsanitize=address)
 	$(eval MEM_LD_FLAGS := -g -fsanitize=address,undefined)
+	$(eval MEM_MODULE_CC_FLAGS := -fsanitize=undefined -fno-sanitize-recover=undefined)
 
 mem-check: set-mem install
 	
