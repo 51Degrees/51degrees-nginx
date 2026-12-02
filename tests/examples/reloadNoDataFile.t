@@ -131,6 +131,24 @@ sub alive {
 	return read_text("/proc/$pid/stat") =~ /^\d+ \(.*\) [^Z]/ ? 1 : 0;
 }
 
+# The pids of the workers the master has started, from its log.
+sub worker_pids {
+	return read_text("$dir/nginx.log") =~ /start worker process (\d+)/g;
+}
+
+# Sends a reload, then waits until the master has started new workers and
+# every worker it started before has gone, so that only the new
+# configuration answers and the master has finished with the signal before
+# the next one is sent. Returns whether that happened in time.
+sub reload_and_wait {
+	my %before = map { $_ => 1 } worker_pids();
+	control('-s', 'reload');
+	return wait_for($startSeconds, sub {
+		my @new = grep { !$before{$_} } worker_pids();
+		return @new && !grep { alive($_) } keys %before;
+	});
+}
+
 plan(tests => 10);
 
 # The master runs in the foreground as this test's child, so its exit status
@@ -149,12 +167,11 @@ ok(wait_for($startSeconds, \&answered),
 	or diag(read_text("$dir/nginx.out") . read_text("$dir/nginx.log"));
 
 write_conf(1);
-control('-s', 'reload');
-ok(wait_for(60, sub {
-	my $response = fetch();
-	return $response =~ /^HTTP\/1\.\d 200/ &&
-		$response !~ /^x-mobile: \S/mi;
-}), 'No data file: the new workers answer without device detection')
+my $reloaded = reload_and_wait();
+my $response = fetch();
+ok($reloaded && $response =~ /^HTTP\/1\.\d 200/ &&
+	$response !~ /^x-mobile: \S/mi,
+	'No data file: the new workers answer without device detection')
 	or diag(read_text("$dir/nginx.log"));
 ok(alive($master), 'No data file: the master keeps running')
 	or diag(read_text("$dir/nginx.log"));
@@ -162,8 +179,7 @@ unlike(read_text("$dir/nginx.log"), qr/\[(emerg|alert|crit)\]/,
 	'No data file: nothing serious is logged');
 
 write_conf(0);
-control('-s', 'reload');
-ok(wait_for($startSeconds, \&answered),
+ok(reload_and_wait() && answered(),
 	'With the data file again: the device is detected')
 	or diag(read_text("$dir/nginx.log"));
 ok(alive($master), 'With the data file again: the same master');
