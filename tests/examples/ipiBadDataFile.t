@@ -129,7 +129,7 @@ my @files = (
 		qr/is an unsupported version/],
 );
 
-plan(tests => 1 + scalar(@files) * 8 + 8);
+plan(tests => 1 + scalar(@files) * 8 + 10);
 
 # A good file passes with the same configuration, so that the failures below
 # come from the data file.
@@ -144,7 +144,9 @@ foreach my $entry (@files) {
 
 # A reload onto a file the module cannot use is refused, and NGINX goes on with
 # the configuration it has, so its workers still answer from the good file. The
-# configuration names a link, so that only the file behind it changes.
+# configuration names a link, so that only the file behind it changes. A
+# reload NGINX rejects after the module has read the configuration leaves the
+# module on the data set in use too.
 my $startSeconds = 60;
 my $reloadSeconds = 30;
 my $reloadPort = 8098;
@@ -156,9 +158,12 @@ mkdir "$dir/html" or die "Can't create $dir/html: $!";
 write_binary('html/ipi', '');
 symlink(File::Spec->rel2abs($goodFile), $link) or die "Can't link $link: $!";
 
-open my $reloadConf, '>', "$dir/reload.conf"
-	or die "Can't open reload.conf: $!";
-print $reloadConf <<EOF;
+# Writes the configuration, with the server given added to the http block.
+sub write_reload_conf {
+	my ($extraServer) = @_;
+	open my $reloadConf, '>', "$dir/reload.conf"
+		or die "Can't open reload.conf: $!";
+	print $reloadConf <<EOF;
 $loadModule
 daemon on;
 master_process on;
@@ -178,9 +183,12 @@ http {
 			add_header x-name-query \$http_x_name_query;
 		}
 	}
+	$extraServer
 }
 EOF
-close $reloadConf or die "Can't close reload.conf: $!";
+	close $reloadConf or die "Can't close reload.conf: $!";
+}
+write_reload_conf('');
 
 my $control = qq{timeout $startSeconds "$nginx" -p "$dir/" } .
 	qq{-c "$dir/reload.conf" -e "$log"};
@@ -242,6 +250,26 @@ like($logged, qr/51Degrees.*\Q$link\E/,
 like($logged, qr/not in the correct format/, 'Reload: logs the reason');
 ok($master && kill(0, $master), 'Reload: the master keeps running');
 is(ask_name(), $before, 'Reload: the workers still answer from the good file');
+
+# Another socket holds a port the configuration names, so NGINX rejects it
+# after the module has read it. NGINX tries the port again for a few seconds,
+# so the port is held until NGINX has given up.
+unlink $link or die "Can't remove $link: $!";
+symlink(File::Spec->rel2abs($goodFile), $link) or die "Can't link $link: $!";
+my $held = IO::Socket::INET->new(
+	LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1)
+	or die "Can't hold a port: $!";
+my $heldPort = $held->sockport();
+write_reload_conf("server { listen 127.0.0.1:$heldPort; }");
+$reloadOutput = `$control -s reload 2>&1`;
+ok(wait_for($reloadSeconds, sub {
+	return read_log() =~ /still could not bind\(\)/ ? 1 : 0;
+}), 'Rejected reload: NGINX gives up the port it cannot use')
+	or diag($reloadOutput . read_log());
+ok($master && kill(0, $master) && ask_name() eq $before,
+	'Rejected reload: the master and the data set in use carry on')
+	or diag(read_log());
+close $held;
 
 `$control -s quit 2>&1`;
 wait_for($reloadSeconds, sub { return !-e $pidFile; });
