@@ -357,6 +357,17 @@ typedef struct {
 	                                        server's locations. */
 } ngx_http_51D_srv_conf_t;
 
+/**
+ * The body a 51D_get_javascript_* location serves for one request. The
+ * header filter reads it from the request's own match into the request's
+ * pool, and the body filter sends it once, in place of any body the
+ * content handler or an upstream gives.
+ */
+typedef struct {
+	ngx_str_t body; /**< The value, or the not available script. */
+	ngx_flag_t sent; /**< Whether the body has been sent. */
+} ngx_http_51D_body_ctx_t;
+
 
 /**
  * Report the status code returned by one of the 51Degrees APIs.
@@ -2717,7 +2728,9 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 	ngx_http_51D_srv_conf_t *fdscf;
 	ngx_http_51D_main_conf_t *fdmcf;
 	ngx_http_51D_match_conf_t *lMatchConf, *sMatchConf, *mMatchConf;
+	ngx_http_51D_body_ctx_t *ctx;
 	ngx_str_t *userAgent;
+	const char *value;
 	size_t contentLength = 0;
 
 	if (ngx_http_51D_shm_resource_manager == NULL ||
@@ -2805,19 +2818,32 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 				FIFTYONE_DEGREES_MAX_STRING);
 		}
 
-		// Send header
-		contentLength = ngx_strlen(fdmcf->valueString);
+		// The body is this request's value, kept in the request's pool, as
+		// the worker's value buffer serves every request on the worker.
+		value = fdmcf->valueString;
+		contentLength = ngx_strlen(value);
+		if (contentLength == 0 ||
+			ngx_strcmp(value, FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) == 0) {
+			value = FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE;
+			contentLength = ngx_strlen(value);
+		}
+		ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_51D_body_ctx_t));
+		if (ctx == NULL) {
+			return NGX_ERROR;
+		}
+		ctx->body.data = ngx_pnalloc(r->pool, contentLength);
+		if (ctx->body.data == NULL) {
+			return NGX_ERROR;
+		}
+		ngx_memcpy(ctx->body.data, value, contentLength);
+		ctx->body.len = contentLength;
+		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
+
+		// Send header. Any length the content handler or an upstream gave
+		// is for a body that is not sent.
 		r->headers_out.status = NGX_HTTP_OK;
-		if (contentLength > 0 &&
-			ngx_strcmp(
-				fdmcf->valueString,
-				FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) != 0) {
-			r->headers_out.content_length_n = contentLength;
-		}
-		else {
-			r->headers_out.content_length_n =
-				ngx_strlen(FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE);
-		}
+		ngx_http_clear_content_length(r);
+		r->headers_out.content_length_n = contentLength;
 	}
 	return ngx_http_next_header_filter(r);
 }
@@ -2833,73 +2859,41 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
  */
 static ngx_int_t
 ngx_http_51D_body_filter(ngx_http_request_t *r, ngx_chain_t *in) {
-	ngx_int_t rc;
 	ngx_buf_t *b;
-	ngx_chain_t out;
-	ngx_http_51D_loc_conf_t *fdlcf;
-	ngx_http_51D_main_conf_t *fdmcf;
-	ngx_http_51D_match_conf_t *matchConf;
-	size_t contentLength = 0;
+	ngx_chain_t out, *cl;
+	ngx_http_51D_body_ctx_t *ctx;
 
-	if (ngx_http_51D_shm_resource_manager == NULL ||
-		r->headers_in.headers.last == NULL) {
+	ctx = ngx_http_get_module_ctx(r, ngx_http_51D_module);
+	if (ctx == NULL) {
 		return ngx_http_next_body_filter(r, in);
 	}
 
-	// Get 51Degrees configs.
-	fdlcf = ngx_http_get_module_loc_conf(r, ngx_http_51D_module);
-	fdmcf = ngx_http_get_module_main_conf(r, ngx_http_51D_module);
-
-	matchConf = &fdlcf->matchConf;
-
-	if (matchConf->body != NULL) {
-		memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
-
-		// Get the value string for the required property
-		// There should only be one property since only
-		// content that is supported is a javascript. 
-		if (matchConf->body->propertyCount > 0) {
-			ngx_http_51D_get_value(
-				fdmcf,
-				r,
-				fdmcf->valueString,
-				(const char *)matchConf->body->property[0]->data,
-				FIFTYONE_DEGREES_MAX_STRING);
-		}
-
-		// Send body
-		b = ngx_calloc_buf(r->pool);
-		if (b == NULL) {
-			return NGX_ERROR;
-		}
-
-		b->last_buf = (r == r->main) ? 1 : 0;
-		b->last_in_chain = 1;
-
-		b->memory = 1;
-
-		contentLength = ngx_strlen(fdmcf->valueString);
-		if (contentLength > 0 &&
-			ngx_strcmp(
-				fdmcf->valueString,
-				FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) != 0) {
-			b->pos = (u_char *) fdmcf->valueString;
-		}
-		else {
-			contentLength = ngx_strlen(FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE);
-			b->pos = (u_char *) FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE;
-		}
-		b->last = b->pos + contentLength;
-
-		out.buf = b;
-		out.next = NULL;
-
-		rc = ngx_http_next_body_filter(r, &out);
+	// The body the content handler or an upstream gives is not sent, so
+	// each of its buffers is marked as consumed.
+	for (cl = in; cl != NULL; cl = cl->next) {
+		cl->buf->pos = cl->buf->last;
+		cl->buf->file_pos = cl->buf->file_last;
 	}
-	else {
-		rc = ngx_http_next_body_filter(r, in);
+
+	if (ctx->sent) {
+		return ngx_http_next_body_filter(r, NULL);
 	}
-	return rc;
+	ctx->sent = 1;
+
+	b = ngx_calloc_buf(r->pool);
+	if (b == NULL) {
+		return NGX_ERROR;
+	}
+	b->last_buf = (r == r->main) ? 1 : 0;
+	b->last_in_chain = 1;
+	b->memory = 1;
+	b->pos = ctx->body.data;
+	b->last = ctx->body.data + ctx->body.len;
+
+	out.buf = b;
+	out.next = NULL;
+
+	return ngx_http_next_body_filter(r, &out);
 }
 
 /**
