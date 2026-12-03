@@ -1497,17 +1497,24 @@ ngx_http_51D_init_process(ngx_cycle_t *cycle)
 	fdmcf->results = ResultsHashCreate(
 		fdmcf->resourceManager,
 		overridesCount);
+	if (fdmcf->results == NULL) {
+		DataSetRelease((DataSetBase *)dataSet);
+		return report_insufficient_memory_status(cycle->log);
+	}
 
 	// Initialise the response headers array.
-	if ((status = initRespHeaders(cycle, fdmcf, dataSet)) != NGX_OK) {
-		return status;
-	};
+	status = initRespHeaders(cycle, fdmcf, dataSet);
 
 	// Release the dataset
 	DataSetRelease((DataSetBase *)dataSet);
 
-	if (fdmcf->results == NULL) {
-		return report_insufficient_memory_status(cycle->log);
+	// The results hold a reference to the data set of their own, which a
+	// worker that does not start must give back, or the data set is never
+	// freed.
+	if (status != NGX_OK) {
+		ResultsHashFree(fdmcf->results);
+		fdmcf->results = NULL;
+		return status;
 	}
 
 	// Increment the workers which are using the dataset.
@@ -3173,14 +3180,6 @@ ngx_http_51D_set_header(
 			propertiesCount++;
 		}
 	}
-	// Allocate space for the properties array.
-	header->property =
-		(ngx_str_t **)ngx_palloc(cf->pool, sizeof(ngx_str_t *)*propertiesCount);
-	if (header->property == NULL) {
-		report_insufficient_memory_status(cf->log);
-		return NGX_CONF_ERROR;	
-	}
-
 	return set_data(cf, header, value, propertiesString, propertiesCount, fdmcf);
 }
 
@@ -3229,14 +3228,6 @@ ngx_http_51D_set_body(
 			0,
 			"51Degrees only one property can be used to get Javascript.");
 		return NGX_CONF_ERROR;
-	}
-
-	// Allocate space for the properties array.
-	body->property =
-		(ngx_str_t **)ngx_palloc(cf->pool, sizeof(ngx_str_t *)*propertiesCount);
-	if (body->property == NULL) {
-		report_insufficient_memory_status(cf->log);
-		return NGX_CONF_ERROR;	
 	}
 
 	return set_data(cf, body, value, propertiesString, propertiesCount, fdmcf);
