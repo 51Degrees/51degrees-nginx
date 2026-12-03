@@ -11,21 +11,45 @@
 # used.
 #
 # The names earlier releases read still work, with a warning, after the
-# argument or name that replaced each: ENGINE, the engine when there is no
-# argument, DATA_FILE_NAME and DATA_FILE_NAME_IPI, the name of a file in
-# cxx/data/device-detection or cxx/data/ip-intelligence, CONCURRENCY and
-# PASSES_PER_WORKER.
+# argument or name that replaced each:
+#   ENGINE              the engine when there is no argument, ipi or else hash
+#   DATA_FILE_NAME      a file in cxx/data/device-detection
+#   DATA_FILE_NAME_IPI  a file in cxx/data/ip-intelligence
+#   CONCURRENCY         the requests sent at once
+#   PASSES_PER_WORKER   the requests for each of them
 
-earlier=()
-for name in ENGINE DATA_FILE_NAME DATA_FILE_NAME_IPI CONCURRENCY PASSES_PER_WORKER; do
-	if [ -n "${!name:-}" ]; then
-		earlier+=("$name")
+# Warns on standard error that the earlier name $1 is set, with advice $2.
+warn() {
+	echo "Warning: $1 from an earlier release will be removed in a future" \
+		"release. $2" >&2
+}
+if [ -n "${ENGINE:-}" ]; then
+	if [ -n "${1:-}" ]; then
+		warn ENGINE "It is ignored, because the argument gives the engine."
+	else
+		warn ENGINE "Give the engine as the argument, hash or ipi."
 	fi
-done
-if [ "${#earlier[@]}" -gt 0 ]; then
-	echo "Warning: ${earlier[*]} from an earlier release will be removed in a" \
-		"future release. Give the engine as the argument, and name the data" \
-		"file with _51DEGREES_DD_PATH or _51DEGREES_IPI_PATH." >&2
+fi
+if [ -n "${DATA_FILE_NAME:-}" ]; then
+	if [ -n "${_51DEGREES_DD_PATH:-}" ]; then
+		warn DATA_FILE_NAME "It is ignored, because _51DEGREES_DD_PATH is set."
+	else
+		warn DATA_FILE_NAME "Name the data file with _51DEGREES_DD_PATH."
+	fi
+fi
+if [ -n "${DATA_FILE_NAME_IPI:-}" ]; then
+	if [ -n "${_51DEGREES_IPI_PATH:-}" ]; then
+		warn DATA_FILE_NAME_IPI "It is ignored, because _51DEGREES_IPI_PATH is set."
+	else
+		warn DATA_FILE_NAME_IPI "Name the data file with _51DEGREES_IPI_PATH."
+	fi
+fi
+if [ -n "${CONCURRENCY:-}" ]; then
+	warn CONCURRENCY \
+		"It has no replacement, and the number of processors will be used."
+fi
+if [ -n "${PASSES_PER_WORKER:-}" ]; then
+	warn PASSES_PER_WORKER "It has no replacement, and 20000 will be used."
 fi
 
 # Constants
@@ -49,11 +73,18 @@ PASSES_PER_WORKER=${PASSES_PER_WORKER:-20000}
 PASSES=$((PASSES_PER_WORKER * CONCURRENCY))
 
 # The engine to test. Either 'hash' (device detection, the default) or
-# 'ipi' (IP intelligence).
-ENGINE=${1:-${ENGINE:-hash}}
-if [ "$ENGINE" != "hash" ] && [ "$ENGINE" != "ipi" ]; then
-	echo "The engine is hash or ipi, not $ENGINE"
-	exit 1
+# 'ipi' (IP intelligence). ENGINE keeps its earlier meaning, where any value
+# but ipi is hash.
+if [ -n "${1:-}" ]; then
+	ENGINE=$1
+	if [ "$ENGINE" != "hash" ] && [ "$ENGINE" != "ipi" ]; then
+		echo "The engine is hash or ipi, not $ENGINE"
+		exit 1
+	fi
+elif [ "${ENGINE:-}" == "ipi" ]; then
+	ENGINE=ipi
+else
+	ENGINE=hash
 fi
 
 # Get the repo directory as an absolute path
