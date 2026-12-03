@@ -1704,6 +1704,28 @@ static ngx_str_t* empty_string(ngx_http_request_t *r) {
 }
 
 /**
+ * Copy a string, which NGINX holds as a pointer and a length with no
+ * terminator, into a terminated string from the request pool. The C library
+ * reads a value to its terminator, so a value taken from a cookie or a header
+ * is copied before it becomes evidence.
+ * @param r pointer to a http request
+ * @param value the string to copy
+ * @return the terminated copy, or NULL if memory could not be allocated
+ */
+static const char *terminated_copy(ngx_http_request_t *r, ngx_str_t *value) {
+	u_char *copy = (u_char *)ngx_pnalloc(r->pool, value->len + 1);
+	if (copy == NULL) {
+		report_insufficient_memory_status(r->connection->log);
+		return NULL;
+	}
+	if (value->len > 0) {
+		ngx_memcpy(copy, value->data, value->len);
+	}
+	copy[value->len] = '\0';
+	return (const char *)copy;
+}
+
+/**
  * Search and get the evidence from the query string.
  * @param r the nginx http request
  * @param variableName the variable name to search for
@@ -1823,6 +1845,7 @@ add_override_evidence_from_cookie_and_query(
 	EvidenceKeyValuePairArray *evidence) {
 	ngx_uint_t i;
 	ngx_str_t s, cookie;
+	const char *cookieValue;
 	OverrideProperty property;
 	String *fdString;
 	DataSetHash *dataSet =
@@ -1853,13 +1876,18 @@ add_override_evidence_from_cookie_and_query(
 				s.data = (u_char *)&fdString->value;
 			}
 
-			// Find evidence in cookie
+			// Find evidence in cookie. NGINX gives the value as a pointer
+			// and a length, with no terminator.
 			if (has_cookie_value(r, &s, &cookie) == true) {
+				cookieValue = terminated_copy(r, &cookie);
+				if (cookieValue == NULL) {
+					break;
+				}
 				EvidenceAddString(
 					evidence,
 					FIFTYONE_DEGREES_EVIDENCE_COOKIE,
 					(const char *)s.data,
-					(const char *)cookie.data);
+					cookieValue);
 			}
 
 			// Find evidence in query string
@@ -1939,22 +1967,26 @@ static EvidenceKeyValuePairArray *get_evidence(
 			// A User-Agent the caller gives takes the place of the header's.
 			// It goes in as a header, as a component with any query evidence
 			// is matched from that alone, without the other headers.
+			ngx_str_t *headerValue = NULL;
 			if (userAgent != NULL && userAgent->len > 0 &&
 				ngx_strcasecmp(
 					(u_char *)headerName,
 					(u_char *)NGX_HTTP_51D_HEADER_USER_AGENT) == 0) {
-				EvidenceAddString(
-					evidence,
-					FIFTYONE_DEGREES_EVIDENCE_HTTP_HEADER_STRING,
-					headerName,
-					(const char *)userAgent->data);
+				headerValue = userAgent;
 			}
 			else if (searchResult) {
+				headerValue = &searchResult->value;
+			}
+			if (headerValue != NULL) {
+				const char *value = terminated_copy(r, headerValue);
+				if (value == NULL) {
+					return evidence;
+				}
 				EvidenceAddString(
 					evidence,
 					FIFTYONE_DEGREES_EVIDENCE_HTTP_HEADER_STRING,
 					headerName,
-					(const char *)searchResult->value.data);
+					value);
 			}
 
 			// Find evidence in query string
