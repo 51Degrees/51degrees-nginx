@@ -1828,7 +1828,13 @@ static bool has_cookie_value(
 	ngx_http_request_t *r,
 	ngx_str_t *s,
 	ngx_str_t *cookie) {
-#if nginx_version >= 1023002
+#if nginx_version >= 1029006
+	// From NGINX 1.29.6 a Cookie header is split on semicolons by
+	// ngx_http_parse_cookie_lines, where ngx_http_parse_multi_header_lines now
+	// splits on commas only.
+	return ngx_http_parse_cookie_lines(r, r->headers_in.cookie, s, cookie)
+		!= NULL;
+#elif nginx_version >= 1023002
 	return ngx_http_parse_multi_header_lines(r, r->headers_in.cookie, s, cookie)
 		!= NULL;
 #else
