@@ -2338,6 +2338,10 @@ process(ngx_http_request_t *r,
 
 	// For each property value pair, set a new header name and value.
 	h[matchIndex] = ngx_list_push(&r->headers_in.headers);
+	if (h[matchIndex] == NULL) {
+		report_insufficient_memory_status(r->connection->log);
+		return NGX_ERROR;
+	}
 	h[matchIndex]->key.data = (u_char *)header->headerName.data;
 	h[matchIndex]->key.len = ngx_strlen(h[matchIndex]->key.data);
 	h[matchIndex]->hash = ngx_hash_key(h[matchIndex]->key.data, h[matchIndex]->key.len);
@@ -3003,7 +3007,7 @@ set_data(
 	while (tok != NULL) {
 		data->property[data->propertyCount] =
 			(ngx_str_t *)ngx_palloc(cf->pool, sizeof(ngx_str_t));
-		if (data->property == NULL) {
+		if (data->property[data->propertyCount] == NULL) {
 			report_insufficient_memory_status(cf->log);
 			return NGX_CONF_ERROR;
 		}
@@ -3117,6 +3121,11 @@ ngx_http_51D_set_header(
 	// Set the name of the header.
 	header->headerName.data = (u_char *)ngx_palloc(cf->pool, value[1].len + 1);
 	header->lowerHeaderName.data = (u_char *)ngx_palloc(cf->pool, value[1].len + 1);
+	if (header->headerName.data == NULL ||
+		header->lowerHeaderName.data == NULL) {
+		report_insufficient_memory_status(cf->log);
+		return NGX_CONF_ERROR;
+	}
 	ngx_memcpy(header->headerName.data, value[1].data, value[1].len + 1);
 	header->headerName.len = value[1].len;
 	ngx_strlow(header->lowerHeaderName.data, header->headerName.data, header->headerName.len);
