@@ -4,7 +4,10 @@
 # from an upstream that sends its body later, in two parts. The request gets
 # its own value once, with its length, as from a location that serves a file,
 # and none of the headers that describe the upstream's or the file's body. A
-# conditional request gets the value too, as the value has no validators.
+# conditional request gets the value too, as the value has no validators, and
+# a 412 or 304 it replaces gives it the Content-Type the location gives it.
+# Any other answer keeps its own Content-Type. An upstream's Cache-Control is
+# not sent, and the location's own expires is.
 
 ###############################################################################
 
@@ -25,7 +28,7 @@ select STDOUT; $| = 1;
 
 # PlatformName is in every data file, so the directive serves its value where
 # a script would be.
-my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(15)
+my $t = Test::Nginx->new()->has(qw/http proxy/)->plan(32)
 	->write_file_expand('nginx.conf', <<'EOF');
 
 daemon off;
@@ -48,6 +51,30 @@ http {
 
 		location /script-static {
 			51D_get_javascript_all PlatformName;
+			default_type application/javascript;
+		}
+
+		location /script-412 {
+			51D_get_javascript_all PlatformName;
+			default_type application/javascript;
+			proxy_pass http://127.0.0.1:8083/412;
+		}
+
+		location /script-304 {
+			51D_get_javascript_all PlatformName;
+			default_type application/javascript;
+			proxy_pass http://127.0.0.1:8083/304;
+		}
+
+		location /script-none {
+			51D_get_javascript_all PlatformName;
+			log_not_found off;
+		}
+
+		location /script-expires {
+			51D_get_javascript_all PlatformName;
+			proxy_pass http://127.0.0.1:8083/cache;
+			expires 1h;
 		}
 
 		location /match {
@@ -63,8 +90,10 @@ $t->write_file('script-static', '');
 $t->write_file('match', '');
 
 $t->run_daemon(\&upstream_daemon);
+$t->run_daemon(\&status_daemon);
 $t->run();
 $t->waitforsocket('127.0.0.1:8082');
+$t->waitforsocket('127.0.0.1:8083');
 
 ###############################################################################
 
@@ -87,16 +116,50 @@ sub body {
 my $r = request('/script-static', $iphone);
 is(body($r), 'iOS', 'The value from a file is for the request');
 
-# A conditional request is not checked against the file, so the value is sent.
+# A conditional request is not checked against the file, so the value is sent,
+# with the location's Content-Type. In a static build NGINX checks the
+# condition before the module sees the response.
 foreach my $condition (
 	'If-Unmodified-Since: Fri, 01 Jan 2100 00:00:00 GMT',
 	'If-Unmodified-Since: Thu, 01 Jan 1970 00:00:00 GMT',
-	'If-Match: "nomatch"'
+	'If-Match: "nomatch"',
+	'If-None-Match: *'
 ) {
 	$r = http("GET /script-static HTTP/1.1\nHost: localhost\n"
 		. "Connection: close\nUser-Agent: $iphone\n$condition\n\n");
 	is(body($r), 'iOS', "$condition gives the value");
+	like($r, qr/^Content-Type: application\/javascript\r$/mi,
+		"$condition gives the location's Content-Type");
 }
+
+# An upstream that answers 412 or 304 gives the value, with the location's
+# Content-Type rather than the upstream's or none.
+foreach my $status (412, 304) {
+	$r = request("/script-$status", $iphone);
+	like($r, qr/^HTTP\/1\.1 200 /, "$status from an upstream gives 200");
+	is(body($r), 'iOS', "$status from an upstream gives the value");
+	like($r, qr/^Content-Type: application\/javascript\r$/mi,
+		"$status from an upstream gives the location's Content-Type");
+}
+
+# A location with no file behind it answers with NGINX's 404 page, which the
+# value replaces, and keeps that page's Content-Type.
+$r = request('/script-none', $iphone);
+like($r, qr/^HTTP\/1\.1 200 /, 'A location with no file gives 200');
+is(body($r), 'iOS', 'A location with no file gives the value');
+like($r, qr/^Content-Type: text\/html\r$/mi,
+	'A location with no file keeps the Content-Type of the page it replaces');
+
+# The location's expires sets Cache-Control in place of the upstream's, and
+# the upstream's 200 keeps its Content-Type.
+$r = request('/script-expires', $iphone);
+my @cacheControl = $r =~ /^Cache-Control: ([^\r]*)\r$/mgi;
+is_deeply(\@cacheControl, ['max-age=3600'],
+	'The location\'s expires gives the only Cache-Control behind an upstream');
+like($r, qr/^Content-Type: text\/plain\r$/mi,
+	'An upstream\'s 200 keeps its Content-Type');
+like($r, qr/^Expires: /mi,
+	'The location\'s expires gives Expires behind an upstream');
 
 # A range of the file gives the whole value.
 $r = http("GET /script-static HTTP/1.1\nHost: localhost\nConnection: close\n"
@@ -129,6 +192,47 @@ unlike($r, qr/^Cache-Control:/mi,
 	'How long the upstream\'s body may be cached is not given');
 unlike($r, qr/^Expires:/mi,
 	'When the upstream\'s body expires is not given');
+
+###############################################################################
+
+# Answers /412 with 412 and an HTML body, /304 with 304 and no Content-Type,
+# and /cache with 200 and a Cache-Control header.
+sub status_daemon {
+	my $server = IO::Socket::INET->new(
+		Proto => 'tcp',
+		LocalAddr => '127.0.0.1:8083',
+		Listen => 5,
+		Reuse => 1
+	)
+		or die "Can't create listening socket: $!\n";
+
+	local $SIG{PIPE} = 'IGNORE';
+
+	while (my $client = $server->accept()) {
+		$client->autoflush(1);
+		my $request = '';
+		while (<$client>) {
+			$request .= $_;
+			last if (/^\x0d?\x0a?$/);
+		}
+		if ($request =~ m{^GET /412 }) {
+			print $client "HTTP/1.1 412 Precondition Failed\r\n"
+				. "Content-Type: text/html; charset=iso-8859-1\r\n"
+				. "Content-Length: 5\r\n"
+				. "Connection: close\r\n\r\nerror";
+		}
+		elsif ($request =~ m{^GET /304 }) {
+			print $client "HTTP/1.1 304 Not Modified\r\n"
+				. "ETag: \"upstream\"\r\nConnection: close\r\n\r\n";
+		}
+		elsif ($request =~ m{^GET /cache }) {
+			print $client "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+				. "Cache-Control: public, max-age=3600\r\n"
+				. "Content-Length: 8\r\nConnection: close\r\n\r\nupstream";
+		}
+		close $client;
+	}
+}
 
 ###############################################################################
 

@@ -2911,7 +2911,21 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		// its body (status line, length, encoding, range, validators, how
 		// long it may be cached) is for a body that is not sent, and the
 		// value is sent whole. The location's own configuration sets how
-		// long the value may be cached.
+		// long the value may be cached. A 412 or 304, from NGINX or an
+		// upstream, has a Content-Type for its own body or none, so the value
+		// takes the location's. Any other answer keeps its Content-Type.
+		if (r->headers_out.status == NGX_HTTP_PRECONDITION_FAILED ||
+			r->headers_out.status == NGX_HTTP_NOT_MODIFIED) {
+			r->headers_out.content_type.len = 0;
+			r->headers_out.content_type.data = NULL;
+			r->headers_out.content_type_len = 0;
+			r->headers_out.content_type_lowcase = NULL;
+			r->headers_out.content_type_hash = 0;
+			r->headers_out.charset.len = 0;
+			if (ngx_http_set_content_type(r) != NGX_OK) {
+				return NGX_ERROR;
+			}
+		}
 		r->headers_out.status = NGX_HTTP_OK;
 		ngx_str_null(&r->headers_out.status_line);
 		ngx_http_clear_content_length(r);
@@ -2944,6 +2958,9 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 			cacheControls[i]->hash = 0;
 		}
 		r->headers_out.cache_control.nelts = 0;
+		// expires reuses the array's first item when the array exists, and
+		// that item is now hidden, so it starts a new array instead.
+		r->headers_out.cache_control.elts = NULL;
 #endif
 		r->allow_ranges = 0;
 		// The value has no validators, so a conditional request is not
