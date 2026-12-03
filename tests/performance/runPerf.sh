@@ -9,6 +9,24 @@
 # or _51DEGREES_IPI_PATH for ipi. When the name is not set, the free Lite
 # device detection file or the free Asn IP Intelligence file in cxx/data is
 # used.
+#
+# The names earlier releases read still work, with a warning, after the
+# argument or name that replaced each: ENGINE, the engine when there is no
+# argument, DATA_FILE_NAME and DATA_FILE_NAME_IPI, the name of a file in
+# cxx/data/device-detection or cxx/data/ip-intelligence, CONCURRENCY and
+# PASSES_PER_WORKER.
+
+earlier=()
+for name in ENGINE DATA_FILE_NAME DATA_FILE_NAME_IPI CONCURRENCY PASSES_PER_WORKER; do
+	if [ -n "${!name:-}" ]; then
+		earlier+=("$name")
+	fi
+done
+if [ "${#earlier[@]}" -gt 0 ]; then
+	echo "Warning: ${earlier[*]} from an earlier release will be removed in a" \
+		"future release. Give the engine as the argument, and name the data" \
+		"file with _51DEGREES_DD_PATH or _51DEGREES_IPI_PATH." >&2
+fi
 
 # Constants
 FULLPATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
@@ -22,17 +40,17 @@ PERF=./ApacheBench-prefix/src/ApacheBench-build/bin/runPerf.sh
 # templates, so that all of the Nginx workers are exercised at once. This
 # mirrors the multi threaded benchmarks of the other 51Degrees APIs rather
 # than measuring a single request at a time.
-CONCURRENCY=$(nproc)
+CONCURRENCY=${CONCURRENCY:-$(nproc)}
 
 # Number of requests per worker. The total passed to ApacheBench scales
 # with the concurrency so that each phase runs for the same wall-clock
 # time however many processors the machine has.
-PASSES_PER_WORKER=20000
+PASSES_PER_WORKER=${PASSES_PER_WORKER:-20000}
 PASSES=$((PASSES_PER_WORKER * CONCURRENCY))
 
 # The engine to test. Either 'hash' (device detection, the default) or
 # 'ipi' (IP intelligence).
-ENGINE=${1:-hash}
+ENGINE=${1:-${ENGINE:-hash}}
 if [ "$ENGINE" != "hash" ] && [ "$ENGINE" != "ipi" ]; then
 	echo "The engine is hash or ipi, not $ENGINE"
 	exit 1
@@ -50,7 +68,8 @@ echo $REPO_DIR
 # request carries the header lines of one record of a YAML evidence file.
 MODULES_DIR=$REPO_DIR/build/modules
 if [ "$ENGINE" == "ipi" ]; then
-	DATA_FILE_IPI=${_51DEGREES_IPI_PATH:-$REPO_DIR/cxx/data/ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi}
+	DATA_FILE_IPI=${_51DEGREES_IPI_PATH:-$REPO_DIR/cxx/data/ip-intelligence/${DATA_FILE_NAME_IPI:-51Degrees-IPIV4AsnIpiV41.ipi}}
+	echo "Data file: $DATA_FILE_IPI"
 	sed "s|\${MODULES_DIR}|${MODULES_DIR}|g" ./nginx.conf.ipi.template > ./nginx.conf
 	sed -i "s|\${DATA_FILE_IPI}|${DATA_FILE_IPI}|g" ./nginx.conf
 	# A record of the IP Intelligence evidence file holds one IP address,
@@ -61,7 +80,8 @@ if [ "$ENGINE" == "ipi" ]; then
 	sed 's/^server\.client-ip: /header.User-Agent: /' \
 		"$REPO_DIR/cxx/data/ip-intelligence/evidence.yml" > "$EVIDENCE"
 else
-	DATA_FILE=${_51DEGREES_DD_PATH:-$REPO_DIR/cxx/data/device-detection/51Degrees-LiteV4.1.hash}
+	DATA_FILE=${_51DEGREES_DD_PATH:-$REPO_DIR/cxx/data/device-detection/${DATA_FILE_NAME:-51Degrees-LiteV4.1.hash}}
+	echo "Data file: $DATA_FILE"
 	sed "s|\${MODULES_DIR}|${MODULES_DIR}|g" ./nginx.conf.template > ./nginx.conf
 	sed -i "s|\${DATA_FILE}|${DATA_FILE}|g" ./nginx.conf
 	# Send the full evidence records, matching the other 51Degrees API

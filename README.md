@@ -436,6 +436,8 @@ By default the performance test exercises the Device Detection module, sending t
 ```
 This uses the `evidence.yml` file of IP addresses in the `cxx/data/ip-intelligence` folder, with each request carrying an IP address which the `51D_match_ipi` directive reads from the User-Agent header via the `$http_user_agent` variable. The test uses the data file `_51DEGREES_DD_PATH` names for Device Detection and `_51DEGREES_IPI_PATH` for IP Intelligence, and the free Lite and Asn files when they are not set. The nightly CI runs both variants and records a `DetectionsPerSecond` result for each, which feeds the benchmark graphs published from the `gh-images` branch.
 
+The names earlier releases of the performance test read still work, and the test warns when one is set. `ENGINE` gives the engine when there is no argument. `DATA_FILE_NAME` and `DATA_FILE_NAME_IPI` name a file in `cxx/data/device-detection` or `cxx/data/ip-intelligence` when `_51DEGREES_DD_PATH` or `_51DEGREES_IPI_PATH` is not set. `CONCURRENCY` sets the number of requests sent at once, and `PASSES_PER_WORKER` the number of requests for each of them. These names will be removed in a future release.
+
 # For developers
 
 ## Build options

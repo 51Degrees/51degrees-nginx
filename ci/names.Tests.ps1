@@ -46,6 +46,15 @@ BeforeAll {
         'FIFTYONEDEGREES_FORMATTER'     = '_51DEGREES_TEST_OUTPUT'
     }
 
+    # The names earlier releases' performance test read from the
+    # environment. It still reads them, after what replaced each, and warns
+    # when one is set.
+    $script:PerformanceTest = 'tests/performance/runPerf.sh'
+    $script:OldPerformanceNames = @(
+        'ENGINE', 'DATA_FILE_NAME', 'DATA_FILE_NAME_IPI', 'CONCURRENCY',
+        'PASSES_PER_WORKER'
+    )
+
     function script:Get-RepoFile ([string[]]$Pattern) {
         Push-Location $script:Repo
         try {
@@ -237,8 +246,10 @@ Describe 'The names the tests read' {
                 if ($line -match '^\s*#') { continue }
                 foreach ($match in [regex]::Matches($line, '(?<!\\)\$\{?([A-Za-z_]\w*)')) {
                     $name = $match.Groups[1].Value
+                    $earlier = $file.Name -eq $PerformanceTest -and
+                        $OldPerformanceNames -ccontains $name
                     if (-not $set.Contains($name) -and $name -cnotmatch $Ours -and
-                        $Tools -cnotcontains $name) {
+                        $Tools -cnotcontains $name -and -not $earlier) {
                         "$($file.Name):$($i + 1): $name"
                     }
                 }
@@ -248,6 +259,40 @@ Describe 'The names the tests read' {
             }
         }
         $found | Should -BeNullOrEmpty
+    }
+
+    It 'still reads the earlier names in the performance test, after their new names, and warns of them' -Skip:(!$IsLinux) {
+        $text = (Get-RepoFile $PerformanceTest).Lines -join "`n"
+        foreach ($name in $OldPerformanceNames) {
+            $text | Should -Match ('\$\{' + $name + ':-')
+        }
+
+        # The script is run from a folder three below a repository with no
+        # data, as from tests/performance/build. It says which data file it
+        # uses, then stops at the missing evidence file, before NGINX starts.
+        $root = "$TestDrive/repo"
+        $folder = New-Item -ItemType Directory -Force "$root/tests/performance/build"
+        Copy-Item (Join-Path $Repo $PerformanceTest) $folder
+        $run = {
+            param([string]$Settings, [string]$Arguments)
+            bash -c "cd '$folder' && env $Settings bash ./runPerf.sh $Arguments" 2>&1 |
+                Out-String
+        }
+
+        $output = & $run 'ENGINE=ipi DATA_FILE_NAME_IPI=earlier.ipi' ''
+        $output | Should -Match 'Warning: ENGINE DATA_FILE_NAME_IPI from an earlier release'
+        $output | Should -Match ([regex]::Escape("Data file: $root/cxx/data/ip-intelligence/earlier.ipi"))
+
+        $output = & $run 'DATA_FILE_NAME=earlier.hash' ''
+        $output | Should -Match 'Warning: DATA_FILE_NAME from an earlier release'
+        $output | Should -Match ([regex]::Escape("Data file: $root/cxx/data/device-detection/earlier.hash"))
+
+        # The argument and the _51DEGREES_ name come first.
+        $output = & $run "ENGINE=ipi _51DEGREES_DD_PATH=$TestDrive/new.hash DATA_FILE_NAME=earlier.hash" 'hash'
+        $output | Should -Match ([regex]::Escape("Data file: $TestDrive/new.hash"))
+
+        # With no earlier name set there is no warning.
+        & $run '' 'ipi' | Should -Not -Match 'Warning:'
     }
 }
 
