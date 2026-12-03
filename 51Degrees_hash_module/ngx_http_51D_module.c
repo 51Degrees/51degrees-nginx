@@ -2911,11 +2911,12 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		// its body (status line, length, encoding, range, validators, how
 		// long it may be cached) is for a body that is not sent, and the
 		// value is sent whole. The location's own configuration sets how
-		// long the value may be cached. A 412 or 304, from NGINX or an
-		// upstream, has a Content-Type for its own body or none, so the value
-		// takes the location's. Any other answer keeps its Content-Type.
-		if (r->headers_out.status == NGX_HTTP_PRECONDITION_FAILED ||
-			r->headers_out.status == NGX_HTTP_NOT_MODIFIED) {
+		// long the value may be cached. A replaced answer other than 200,
+		// from NGINX or an upstream (a 404 where the script path has no
+		// file, a 412, a 304 with no body), has a Content-Type for its own
+		// body or none, so the value takes the location's. A 200 keeps its
+		// Content-Type.
+		if (r->headers_out.status != NGX_HTTP_OK) {
 			r->headers_out.content_type.len = 0;
 			r->headers_out.content_type.data = NULL;
 			r->headers_out.content_type_len = 0;

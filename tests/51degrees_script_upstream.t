@@ -5,9 +5,9 @@
 # its own value once, with its length, as from a location that serves a file,
 # and none of the headers that describe the upstream's or the file's body. A
 # conditional request gets the value too, as the value has no validators, and
-# a 412 or 304 it replaces gives it the Content-Type the location gives it.
-# Any other answer keeps its own Content-Type. An upstream's Cache-Control is
-# not sent, and the location's own expires is.
+# a replaced answer other than 200, such as a 404, 412 or 304, gives it the
+# Content-Type the location gives it. A 200 keeps its own Content-Type. An
+# upstream's Cache-Control is not sent, and the location's own expires is.
 
 ###############################################################################
 
@@ -68,6 +68,7 @@ http {
 
 		location /script-none {
 			51D_get_javascript_all PlatformName;
+			default_type application/javascript;
 			log_not_found off;
 		}
 
@@ -142,13 +143,14 @@ foreach my $status (412, 304) {
 		"$status from an upstream gives the location's Content-Type");
 }
 
-# A location with no file behind it answers with NGINX's 404 page, which the
-# value replaces, and keeps that page's Content-Type.
+# A location with no file behind it answers with NGINX's 404 page. The value
+# replaces it and takes the location's Content-Type in place of the 404
+# page's text/html.
 $r = request('/script-none', $iphone);
 like($r, qr/^HTTP\/1\.1 200 /, 'A location with no file gives 200');
 is(body($r), 'iOS', 'A location with no file gives the value');
-like($r, qr/^Content-Type: text\/html\r$/mi,
-	'A location with no file keeps the Content-Type of the page it replaces');
+like($r, qr/^Content-Type: application\/javascript\r$/mi,
+	'A location with no file gives the location\'s Content-Type');
 
 # The location's expires sets Cache-Control in place of the upstream's, and
 # the upstream's 200 keeps its Content-Type.
