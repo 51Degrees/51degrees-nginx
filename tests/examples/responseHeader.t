@@ -39,7 +39,7 @@ sub read_example($) {
 	return $content;
 }
 
-my $n = 13;
+my $n = 14;
 my $t_lite = 1;
 
 # The Lite data file version does not contains properties that can be used
@@ -98,25 +98,34 @@ EOF
 
 my $chromeCHUA = '" Not A;Brand";v="99", "Chromium";v="90", "Google Chrome";v="90"';
 my $chromeUserAgent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.85 Safari/537.36';
+my $windowsUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+my $windowsCHUA = '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"';
 
 ###############################################################################
 # Test responseHeader.conf example.
 ###############################################################################
 
 # The checks of the page, which run on any data file. Header names are not
-# case sensitive, so neither are the Accept-CH checks. The example says a
-# request with Sec-CH-UA and no User-Agent gives the browser, but neither the
-# Lite nor the paid data file gives one, so those four checks are skipped.
+# case sensitive, so neither are the Accept-CH checks. Sec-CH-UA alone, with
+# no User-Agent, gives no platform. With Sec-CH-UA-Mobile and
+# Sec-CH-UA-Platform, which Chrome always sends with it, it gives the browser.
 {
 	my $r = get_with_ch_ua('/response.html', $chromeCHUA);
 	like($r, qr/Platform Name:.*NoMatch/, 'Get Platform Name using Client Hint');
-	SKIP: {
-		skip 'no data file gives a browser for Sec-CH-UA without a User-Agent', 4;
-		like($r, qr/Accept-CH: SEC-CH-[a-zA-Z\-]+(,SEC-CH-[a-zA-Z\-])*/i, 'Response Header');
-		like($r, qr/Browser Vendor:.*Google/, 'Get Browser Vendor using Client Hint');
-		like($r, qr/Browser Name:.*Chrome/, 'Get Browser Name using Client Hint');
-		like($r, qr/Browser Version:.*90/, 'Get Browser Version using Client Hint');
-	}
+
+	$r = http(<<EOF);
+GET /response.html HTTP/1.1
+Host: localhost
+Connection: close
+sec-ch-ua: $chromeCHUA
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "Linux"
+
+EOF
+	like($r, qr/Accept-CH: SEC-CH-[a-zA-Z\-]+(,SEC-CH-[a-zA-Z\-])*/i, 'Response Header using Client Hints');
+	like($r, qr/Browser Vendor:.*Google/, 'Get Browser Vendor using Client Hints');
+	like($r, qr/Browser Name:.*Chrome/, 'Get Browser Name using Client Hints');
+	like($r, qr/Browser Version:.*90/, 'Get Browser Version using Client Hints');
 
 	$r = get_with_ua('/response.html', $chromeUserAgent);
 	like($r, qr/Accept-CH: SEC-CH-[a-zA-Z\-]+(,SEC-CH-[a-zA-Z\-])*/i, 'Response Header');
@@ -124,6 +133,23 @@ my $chromeUserAgent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML
 	like($r, qr/Browser Vendor:.*Google/, 'Get Browser Vendor using User Agent');
 	like($r, qr/Browser Name:.*Chrome/, 'Get Browser Name using User Agent');
 	like($r, qr/Browser Version:.*90/, 'Get Browser Version using User Agent');
+}
+
+# Chrome on Windows 11 sends a User-Agent that reads as Windows 10. Its
+# Sec-CH-UA-Platform and Sec-CH-UA-Platform-Version headers give the version,
+# as the example says.
+{
+	my $r = http(<<EOF);
+GET /response.html HTTP/1.1
+Host: localhost
+Connection: close
+User-Agent: $windowsUserAgent
+Sec-CH-UA: $windowsCHUA
+Sec-CH-UA-Platform: "Windows"
+Sec-CH-UA-Platform-Version: "15.0.0"
+
+EOF
+	like($r, qr/Platform Version:.*11\.0/, 'Get Platform Version using Client Hints');
 }
 
 # The hardware properties are only in the Enterprise data file. On the free
