@@ -42,6 +42,9 @@ $n += $t_lite ? 3 : 5;
 # The five Accept-CH response header tests run on any data file.
 $n += 5;
 
+# The six tests of an override cookie among other cookies run on any data file.
+$n += 6;
+
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n)
 	->write_file_expand('nginx.conf', <<'EOF');
 
@@ -204,6 +207,11 @@ http {
 			add_header x-screenpixelswidth $http_x_screenpixelswidth;
 		}
 
+		location /override-cookie {
+			51D_match_all x-javascript-hardware-profile JavascriptHardwareProfile;
+			add_header x-javascript-hardware-profile $http_x_javascript_hardware_profile;
+		}
+
 		location /clienthints {
 			51D_set_resp_headers on;
 		}
@@ -262,6 +270,7 @@ $t->write_file('ua_uach_variable', '');
 $t->write_file('overrides', '');
 $t->write_file('overrides-ua', '');
 $t->write_file('overrides-ua-variable', '');
+$t->write_file('override-cookie', '');
 $t->write_file('clienthints', '');
 $t->write_file('clienthintsoff', '');
 $t->write_file('clienthintsnone', '');
@@ -663,6 +672,42 @@ if (!$t_lite) {
 	$r = get_with_ua('/overrides?51D_ScreenPixelsWidth=20', $desktopUserAgent);
 	like($r, qr/x-screenpixelswidth: 20/, 'Screen Pixels Width value was not overriden by value in query string.');
 }
+
+###############################################################################
+# Test an override cookie among other cookies
+###############################################################################
+
+# A JavaScript property is overridden by a cookie of its own name, and the
+# Lite data file has JavascriptHardwareProfile, so these run on any data file.
+# The override is the cookie's own value, wherever the cookie is in the header.
+foreach my $cookie (
+	'51D_JavascriptHardwareProfile=1234',
+	'51D_JavascriptHardwareProfile=1234; c=d',
+	'a=b; 51D_JavascriptHardwareProfile=1234; c=d',
+	'a=b; 51D_JavascriptHardwareProfile=1234') {
+	$r = get_with_ua_cookie('/override-cookie', $desktopUserAgent, $cookie);
+	like($r, qr/x-javascript-hardware-profile: 1234\r\n/,
+		"Override cookie gives its own value ($cookie)");
+}
+
+# A request with two Cookie headers.
+$r = http(<<EOF);
+HEAD /override-cookie HTTP/1.1
+Host: localhost
+Connection: close
+Cookie: 51D_JavascriptHardwareProfile=1234; c=d
+Cookie: e=f
+User-Agent: $desktopUserAgent
+
+EOF
+like($r, qr/x-javascript-hardware-profile: 1234\r\n/,
+	'Override cookie gives its own value with two Cookie headers');
+
+# An override from the query string followed by another argument.
+$r = get_with_ua('/override-cookie?51D_JavascriptHardwareProfile=4321&c=d',
+	$desktopUserAgent);
+like($r, qr/x-javascript-hardware-profile: 4321\r\n/,
+	'Override query argument gives its own value');
 
 ###############################################################################
 # Test response headers
