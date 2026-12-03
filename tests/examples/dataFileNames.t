@@ -62,9 +62,10 @@ is($error, "_51DEGREES_IPI_PATH is set to $missing, which does not exist.\n",
 ok(!defined $path && $error eq '', 'No IP intelligence name gives no path');
 
 # The CI scripts name the device detection data file for make with
-# _51DEGREES_DD_PATH. ci/names.Tests.ps1 checks every other name.
+# _51DEGREES_DD_PATH. ci/names.Tests.ps1 checks every other name. The tests
+# of the CI scripts are not CI scripts, so they are left out.
 my @newNames;
-for my $name (glob('../../ci/*.ps1')) {
+for my $name (grep { !/\.Tests\.ps1$/ } glob('../../ci/*.ps1')) {
 	open my $in, '<', $name or die "Can't read $name: $!";
 	while (my $line = <$in>) {
 		push @newNames, "$name:$." if $line =~ /_51DEGREES_DD_PATH=/;
