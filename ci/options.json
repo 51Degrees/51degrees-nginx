@@ -5,7 +5,7 @@
     "NginxVersion": "1.29.3",
     "NginxPlusVersion": "36",
     "RunPerformance": true,
-    "FullTests": false,
+    "FullTests": true,
     "PackageRequirement": true
   },
   {
@@ -56,16 +56,16 @@
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-24.04",
+    "Image": "ubuntu-latest",
     "Name": "ubuntu-latest_Nginx1.29.8",
     "NginxVersion": "1.29.8",
     "NginxPlusVersion": "37.0.9",
     "RunPerformance": false,
-    "FullTests": true,
+    "FullTests": false,
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-24.04",
+    "Image": "ubuntu-latest",
     "Name": "ubuntu-latest_Nginx1.31.8",
     "NginxVersion": "1.31.8",
     "NginxPlusVersion": "37.3.1",
