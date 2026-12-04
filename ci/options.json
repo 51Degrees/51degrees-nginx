@@ -15,7 +15,7 @@
     "MemCheck": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_IPI",
     "NginxVersion": "1.29.3",
     "RunPerformance": true,
@@ -29,7 +29,7 @@
     "MemCheck": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Nginx1.29.0",
     "NginxVersion": "1.29.0",
     "NginxPlusVersion": "35",
@@ -38,7 +38,7 @@
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Nginx1.27.4",
     "NginxVersion": "1.27.4",
     "NginxPlusVersion": "34",
@@ -47,7 +47,7 @@
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Nginx1.27.2",
     "NginxVersion": "1.27.2",
     "NginxPlusVersion": "33",
@@ -56,7 +56,7 @@
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Nginx1.29.8",
     "NginxVersion": "1.29.8",
     "NginxPlusVersion": "37.0.9",
@@ -65,7 +65,7 @@
     "PackageRequirement": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Nginx1.31.8",
     "NginxVersion": "1.31.8",
     "NginxPlusVersion": "37.3.1",
