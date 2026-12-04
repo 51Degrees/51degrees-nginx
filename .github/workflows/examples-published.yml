@@ -1,0 +1,121 @@
+name: Examples against published packages
+
+# Runs the example tests against every zip on the latest GitHub release, which
+# is how customers take the modules, so a release that does not work for them
+# is found. Each zip is built for one open source NGINX version, which the
+# release's ci/options.json gives, and its modules are loaded into the
+# official NGINX image of that version. Nothing is built from this
+# repository, and the examples and their tests come from the release's tag,
+# so they match the released modules. ci/test-examples-against-published.ps1
+# does the work.
+#
+# The examples are tested on the enterprise TAC data file and on the free
+# Lite file, with the free IP Intelligence file, as the integration tests of
+# the other builds are. A missing data file or key fails the run, and so does
+# a test that fails or skips.
+#
+# It runs by hand, each morning after the nightly publish, and on a pull
+# request that changes it.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/examples-published.yml'
+      - 'ci/test-examples-against-published.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: find the published packages
+    # A pull request from a fork has no secrets, so the tests could not run.
+    if: >-
+      github.event_name != 'pull_request' ||
+      !github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      matrix: ${{ steps.release.outputs.matrix }}
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/test-examples-against-published.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Find the latest release and its packages
+        id: release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $list = ./ci/test-examples-against-published.ps1 -ListPackages -Repository $env:GITHUB_REPOSITORY |
+            ConvertFrom-Json
+          Write-Host "Release $($list.tag)"
+          $list.include | ForEach-Object { Write-Host "  $($_.package).zip for NGINX $($_.nginx)" }
+          "tag=$($list.tag)" >> $env:GITHUB_OUTPUT
+          "matrix=$($list | Select-Object include | ConvertTo-Json -Compress -Depth 3)" >> $env:GITHUB_OUTPUT
+
+  published:
+    name: ${{ matrix.package }} on NGINX ${{ matrix.nginx }}
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.packages.outputs.matrix) }}
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v6
+        with:
+          path: script
+          persist-credentials: false
+          sparse-checkout: ci/test-examples-against-published.ps1
+          sparse-checkout-cone-mode: false
+
+      # The examples, their tests and the Makefile that runs them, as
+      # released. The tests need nothing from the cxx submodule.
+      - name: Check out the release
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.packages.outputs.tag }}
+          path: release
+          persist-credentials: false
+
+      # The TAC data file is licensed, so the shared copy holds it encrypted
+      # with CACHE_ENCRYPTION_KEY, and the step fails without the key.
+      - name: Restore the data files
+        uses: 51Degrees/common-ci/actions/fetch-assets@main
+        env:
+          CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+        with:
+          assets: |
+            TAC-HashV41.hash
+            51Degrees-LiteV4.1.hash
+            51Degrees-LiteIpiV41.ipi
+
+      - name: Test the examples against the published package
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          ./script/ci/test-examples-against-published.ps1
+          -Repository $env:GITHUB_REPOSITORY
+          -Tag '${{ needs.packages.outputs.tag }}'
+          -Package '${{ matrix.package }}'
+          -NginxVersion '${{ matrix.nginx }}'
+          -Release release -Assets assets
+          -WorkFolder "$env:RUNNER_TEMP/examples-published"
+
+      - name: Keep the test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: examples-published-${{ matrix.package }}
+          path: ${{ runner.temp }}/examples-published/results
+          if-no-files-found: ignore

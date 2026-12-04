@@ -30,6 +30,11 @@ BeforeAll {
         'NGINX_PLUS_KEY', 'NGINX_PLUS_CERT', 'NGINX_PLUS_JWT_TOKEN'
     )
 
+    # The secret common-ci's fetch-assets action decrypts the licensed data
+    # files with, which a workflow that runs the action itself gives it under
+    # the organization's name. Only the checks of the workflows accept it.
+    $script:WorkflowSecrets = @('CACHE_ENCRYPTION_KEY')
+
     # Make options of earlier releases, each with the name that replaced it.
     # The Makefile still reads them, so a customer's build script keeps
     # working, and warns with the new name.
@@ -346,7 +351,8 @@ Describe 'The names the workflows and the Docker example use' {
                 if ($indent -ge 0 -and $depth -le $indent) { $indent = -1 }
                 if ($indent -ge 0 -and $line -match '^\s*([A-Za-z_]\w*)\s*:') {
                     $name = $Matches[1]
-                    if ($name -cnotmatch $Ours -and $Tools -cnotcontains $name) {
+                    if ($name -cnotmatch $Ours -and $Tools -cnotcontains $name -and
+                        $WorkflowSecrets -cnotcontains $name) {
                         "$($file.Name):$($i + 1): $name"
                     }
                 }
@@ -357,7 +363,9 @@ Describe 'The names the workflows and the Docker example use' {
     }
 
     It 'reads only _51DEGREES_ secrets and variables in a workflow' {
-        Find-OtherName $Workflows '\b(?:secrets|vars)\.(\w+)' | Should -BeNullOrEmpty
+        Find-OtherName $Workflows '\b(?:secrets|vars)\.(\w+)' |
+            Where-Object { $WorkflowSecrets -cnotcontains ($_ -split ': ')[-1] } |
+            Should -BeNullOrEmpty
     }
 
     It 'gives Docker only _51DEGREES_ build arguments' {

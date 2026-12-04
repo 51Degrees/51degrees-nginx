@@ -10,6 +10,9 @@ The following secrets are required to run tests:
 * `_51DEGREES_LICENSE_KEY` - [license key](https://51degrees.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=51degrees-nginx&utm_content=ci-readme.md&utm_term=api-specific-ci-approach) for downloading assets (the TAC data file)
     * Example: `V3RYL0NGR4ND0M57R1NG`
 
+The [examples against published packages](../.github/workflows/examples-published.yml) workflow runs common-ci's fetch-assets action itself, so it reads one more secret:
+* `CACHE_ENCRYPTION_KEY` - an organization secret that only CI uses, which decrypts the licensed data files in common-ci's shared copy of the data files.
+
 The following secrets are required to run the full set of tests against NGINX Plus. `setup-environment.ps1` reads each from the environment variable of the same name:
 * `NGINX_PLUS_KEY` - Signing key used for installing NGINX Plus
 * `NGINX_PLUS_CERT` - NGINX Plus certificate
@@ -25,6 +28,8 @@ common-ci's export step puts a secret in the environment only when its name star
 - The configuration that installs NGINX Plus for the full test suite, the one with `FullTests` set, runs on `ubuntu-24.04`, and every other on `ubuntu-latest`. `FullTests` runs NGINX's own test suite against the newest NGINX Plus release that passes the pinned nginx-tests suite, which is NGINX Plus R36. The current NGINX Plus 37 releases differ from the pinned suite in NGINX's own HTTP/2, gRPC and TLS tests, so they are built, packaged and run against the module's own tests but not the full suite. Pinning nginx-tests to match each NGINX Plus release is a follow-up. NGINX publishes NGINX Plus R36 and earlier for Ubuntu 24.04 but not for Ubuntu 26.04, which `ubuntu-latest` now is. Ubuntu 26.04 support came with NGINX Plus PLS.37, whose releases `update-packages.ps1` does not read.
 - As Windows is not supported, the scripts here can be a little less strict with implementation. e.g. using `cp` rather than `Copy-Item` as we know we're in a Linux environment.
 - The performance test configurations in `options.json` use stable names with no NGINX version, `ubuntu-latest` for device detection and `ubuntu-latest_IPI` for IP intelligence. The performance graphs published to the gh-images branch are named after the configuration, and the graph URLs are referenced from the documentation, so the names must not change between version updates. Each configuration runs only its own engine's performance test, selected by the `_IPI` name suffix in `run-performance-tests.ps1`.
+
+- The packages are the zips on each GitHub release, one for each entry in `options.json` with `PackageRequirement` set, named `package_<Name>.zip` and built for that entry's `NginxVersion`. Each holds both modules, `ngx_http_51D_module.so` and `ngx_http_51D_ipi_module.so`. The [examples against published packages](../.github/workflows/examples-published.yml) workflow runs the example tests from the latest release's tag against each of that release's zips, in the official NGINX image of the version the zip is built for, using `test-examples-against-published.ps1`. It runs each morning, by hand, and on a pull request that changes it.
 
 ### Build Options
 
