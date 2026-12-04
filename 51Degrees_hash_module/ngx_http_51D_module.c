@@ -347,6 +347,12 @@ typedef struct {
                                                        properties. */
 	ngx_http_51D_match_conf_t matchConf;          /**< The match to carry out in
 	                                                   this block's locations. */
+	ngx_shm_zone_t *shmZone;                      /**< The shared memory zone
+	                                                   for this configuration's
+	                                                   data set. init_module
+	                                                   uses it once NGINX has
+	                                                   committed to this
+	                                                   configuration. */
 } ngx_http_51D_main_conf_t;
 
 /**
@@ -356,6 +362,17 @@ typedef struct {
 	ngx_http_51D_match_conf_t matchConf; /**< The match to carry out in this
 	                                        server's locations. */
 } ngx_http_51D_srv_conf_t;
+
+/**
+ * The body a 51D_get_javascript_* location serves for one request. The
+ * header filter reads it from the request's own match into the request's
+ * pool, and the body filter sends it once, in place of any body the
+ * content handler or an upstream gives.
+ */
+typedef struct {
+	ngx_str_t body; /**< The value, or the not available script. */
+	ngx_flag_t sent; /**< Whether the body has been sent. */
+} ngx_http_51D_body_ctx_t;
 
 
 /**
@@ -580,6 +597,12 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 		return NGX_OK;
 	}
 
+	// nginx -s only sends a signal to the running master, which reads the
+	// data file itself, so this process neither reads it nor needs memory.
+	if (ngx_process == NGX_PROCESS_SIGNALLER) {
+		return NGX_OK;
+	}
+
 	// Initialise the shared memory zone for the resource manager.
 	resourceManagerName.data = (u_char *) "51Degrees Shared Resource Manager";
 	resourceManagerName.len = ngx_strlen(resourceManagerName.data);
@@ -598,7 +621,9 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 		&properties,
 		(const char *)fdmcf->dataFile.data,
 		exception);
-	if ((int)size < 1 || EXCEPTION_FAILED) {
+	// The size is compared as a size_t, because a data set of 2 GB or more
+	// does not fit an int.
+	if (size == 0 || EXCEPTION_FAILED) {
 		// If there was a problem, throw an error.
 		return report_status(
 			cf->cycle->log,
@@ -614,18 +639,19 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 	// where allocated size is rounded up.
 	size *= FIFTYONE_DEGREES_MEMORY_ADJUSTMENT;
 
-	ngx_http_51D_shm_resource_manager =
+	// The zone is kept with this configuration, as NGINX can still reject
+	// the configuration and free the zone. init_module moves the module to it.
+	fdmcf->shmZone =
 		ngx_shared_memory_add(
 			cf,
 			&resourceManagerName,
 			size,
 			&ngx_http_51D_module + tagOffset);
-	if (ngx_http_51D_shm_resource_manager == NULL) {
+	if (fdmcf->shmZone == NULL) {
 		// The reason has already been logged by ngx_shared_memory_add.
 		return NGX_ERROR;
 	}
-	ngx_http_51D_shm_resource_manager->init =
-		ngx_http_51D_init_shm_resource_manager;
+	fdmcf->shmZone->init = ngx_http_51D_init_shm_resource_manager;
 	return NGX_OK;
 }
 
@@ -875,7 +901,7 @@ ngx_http_51D_init_shm_resource_manager(ngx_shm_zone_t *shm_zone, void *data)
 {
 	ngx_slab_pool_t *shpool;
 	ResourceManager *resourceManager;
-	shpool = (ngx_slab_pool_t *) ngx_http_51D_shm_resource_manager->shm.addr;
+	shpool = (ngx_slab_pool_t *) shm_zone->shm.addr;
 
 	// Allocate space for the resource manager.
 	resourceManager = 
@@ -913,10 +939,16 @@ ngx_http_51D_init_module(ngx_cycle_t *cycle)
 {
 	ngx_http_51D_main_conf_t *fdmcf;
 	ngx_slab_pool_t *shpool;
+	StatusCode status;
 
 	// Get module main config.
 	fdmcf = ngx_http_cycle_get_module_main_conf(cycle, ngx_http_51D_module);
 
+	// This runs only once NGINX has committed to this configuration, so the
+	// module moves to its zone here, or to none where it has no data file or
+	// no http block.
+	ngx_http_51D_shm_resource_manager =
+		fdmcf == NULL || fdmcf->dataFile.len == 0 ? NULL : fdmcf->shmZone;
 	if (ngx_http_51D_shm_resource_manager == NULL) {
 		return NGX_OK;
 	}
@@ -935,35 +967,44 @@ ngx_http_51D_init_module(ngx_cycle_t *cycle)
 	ngx_shmtx_lock(&shpool->mutex);
 	ngx_http_51D_worker_count =
 		(ngx_atomic_t *)ngx_http_51D_shm_alloc(sizeof(ngx_atomic_t));
-	ngx_atomic_cmp_set(ngx_http_51D_worker_count, 0, 0);
+	if (ngx_http_51D_worker_count == NULL) {
+		status = INSUFFICIENT_MEMORY;
+	}
+	else {
+		ngx_atomic_cmp_set(ngx_http_51D_worker_count, 0, 0);
 
-	// Need to determine the ConfigHash at this point
-	ConfigHash config = get_config_hash(fdmcf);
-	PropertiesRequired properties = get_properties_hash(fdmcf);
+		// Need to determine the ConfigHash at this point
+		ConfigHash config = get_config_hash(fdmcf);
+		PropertiesRequired properties = get_properties_hash(fdmcf);
 
-	EXCEPTION_CREATE;
-	HashInitManagerFromFile(
-		fdmcf->resourceManager,
-		&config,
-		&properties,
-		(const char *)fdmcf->dataFile.data,
-		exception
-	);
+		EXCEPTION_CREATE;
+		status = HashInitManagerFromFile(
+			fdmcf->resourceManager,
+			&config,
+			&properties,
+			(const char *)fdmcf->dataFile.data,
+			exception
+		);
+		if (status == SUCCESS && EXCEPTION_FAILED) {
+			status = exception->status;
+		}
+	}
 	// Release lock
 	ngx_shmtx_unlock(&shpool->mutex);
 
-	if (EXCEPTION_FAILED) {
-		return report_status(
-			cycle->log,
-			exception->status,
-			(const char *)fdmcf->dataFile.data);
-	}
 	// Reset the malloc and free functions as nothing else should be allocated
 	// in the shared memory zone.
 	Malloc = MemoryStandardMalloc;
 	Free = MemoryStandardFree;
 	MallocAligned = MemoryStandardMallocAligned;
 	FreeAligned = MemoryStandardFreeAligned;
+
+	if (status != SUCCESS) {
+		return report_status(
+			cycle->log,
+			status,
+			(const char *)fdmcf->dataFile.data);
+	}
 
 	return NGX_OK;
 }
@@ -1279,6 +1320,7 @@ static ngx_http_51D_data_to_set *getRespHeader(
 		if (ngx_strcmp(headerName, header->headerName.data) == 0) {
 			return header;
 		}
+		header = header->next;
 	}
 	return NULL;
 }
@@ -1356,12 +1398,9 @@ initRespHeaders(
 				return NGX_ERROR;
 			}
 
-			// header might have to be constructed
-			// with all evidence, not just a User-Agent. User-Agent
-			// might be deprecated in the future.
-			//
-			// Bits of this field will be populated later.
-			(*respHeaderPtr)->multi = 0;
+			// The headers are set from a match of all the evidence, as a web
+			// integration supplies all of it.
+			(*respHeaderPtr)->multi = ngx_http_51D_multi_mode_mask_all_evidence;
 	
 			// This doesn't need to be allocated in separate memmory
 			// as it won't be freed from available properties.
@@ -1385,7 +1424,7 @@ initRespHeaders(
 			(*respHeaderPtr)->propertyCount = 0;
 			(*respHeaderPtr)->property =
 				(ngx_str_t **)ngx_palloc(cycle->pool, propertyCounts[i] * sizeof(ngx_str_t *));
-			if (fdmcf->setRespHeader[i].property == NULL) {
+			if ((*respHeaderPtr)->property == NULL) {
 				report_insufficient_memory_status(cycle->log);
 				return NGX_ERROR;
 			}
@@ -1458,17 +1497,24 @@ ngx_http_51D_init_process(ngx_cycle_t *cycle)
 	fdmcf->results = ResultsHashCreate(
 		fdmcf->resourceManager,
 		overridesCount);
+	if (fdmcf->results == NULL) {
+		DataSetRelease((DataSetBase *)dataSet);
+		return report_insufficient_memory_status(cycle->log);
+	}
 
 	// Initialise the response headers array.
-	if ((status = initRespHeaders(cycle, fdmcf, dataSet)) != NGX_OK) {
-		return status;
-	};
+	status = initRespHeaders(cycle, fdmcf, dataSet);
 
 	// Release the dataset
 	DataSetRelease((DataSetBase *)dataSet);
 
-	if (fdmcf->results == NULL) {
-		return report_insufficient_memory_status(cycle->log);
+	// The results hold a reference to the data set of their own, which a
+	// worker that does not start must give back, or the data set is never
+	// freed.
+	if (status != NGX_OK) {
+		ResultsHashFree(fdmcf->results);
+		fdmcf->results = NULL;
+		return status;
 	}
 
 	// Increment the workers which are using the dataset.
@@ -1665,6 +1711,28 @@ static ngx_str_t* empty_string(ngx_http_request_t *r) {
 }
 
 /**
+ * Copy a string, which NGINX holds as a pointer and a length with no
+ * terminator, into a terminated string from the request pool. The C library
+ * reads a value to its terminator, so a value taken from a cookie or a header
+ * is copied before it becomes evidence.
+ * @param r pointer to a http request
+ * @param value the string to copy
+ * @return the terminated copy, or NULL if memory could not be allocated
+ */
+static const char *terminated_copy(ngx_http_request_t *r, ngx_str_t *value) {
+	u_char *copy = (u_char *)ngx_pnalloc(r->pool, value->len + 1);
+	if (copy == NULL) {
+		report_insufficient_memory_status(r->connection->log);
+		return NULL;
+	}
+	if (value->len > 0) {
+		ngx_memcpy(copy, value->data, value->len);
+	}
+	copy[value->len] = '\0';
+	return (const char *)copy;
+}
+
+/**
  * Search and get the evidence from the query string.
  * @param r the nginx http request
  * @param variableName the variable name to search for
@@ -1681,7 +1749,9 @@ get_evidence_from_query_string_base(ngx_http_request_t *r, ngx_str_t *variableNa
 		variableName->data,
 		variableName->len);
 	variable = ngx_http_get_variable(r, variableName, variableNameHash);
-	if (variable->not_found == 0 && (int)variable->len > 0) {
+	if (variable != NULL &&
+		variable->not_found == 0 &&
+		(int)variable->len > 0) {
 		evidence = (ngx_str_t *)ngx_palloc(r->pool, sizeof(ngx_str_t));
 		if (evidence == NULL) {
 			report_insufficient_memory_status(r->connection->log);
@@ -1717,10 +1787,6 @@ get_evidence_from_query_string_base(ngx_http_request_t *r, ngx_str_t *variableNa
  */
 static ngx_str_t *
 get_evidence_from_query_string(ngx_http_request_t *r, ngx_str_t *variableName) {
-	u_char *src, *dst;
-	ngx_uint_t variableNameHash;
-	ngx_variable_value_t *variable;
-	ngx_str_t *evidence;
 	ngx_str_t queryVarName;
 
 	// Check if the variable contains the prefix 'arg_' required for query
@@ -1762,7 +1828,13 @@ static bool has_cookie_value(
 	ngx_http_request_t *r,
 	ngx_str_t *s,
 	ngx_str_t *cookie) {
-#if nginx_version >= 1023002
+#if nginx_version >= 1029006
+	// From NGINX 1.29.6 a Cookie header is split on semicolons by
+	// ngx_http_parse_cookie_lines, where ngx_http_parse_multi_header_lines now
+	// splits on commas only.
+	return ngx_http_parse_cookie_lines(r, r->headers_in.cookie, s, cookie)
+		!= NULL;
+#elif nginx_version >= 1023002
 	return ngx_http_parse_multi_header_lines(r, r->headers_in.cookie, s, cookie)
 		!= NULL;
 #else
@@ -1786,6 +1858,7 @@ add_override_evidence_from_cookie_and_query(
 	EvidenceKeyValuePairArray *evidence) {
 	ngx_uint_t i;
 	ngx_str_t s, cookie;
+	const char *cookieValue;
 	OverrideProperty property;
 	String *fdString;
 	DataSetHash *dataSet =
@@ -1816,13 +1889,18 @@ add_override_evidence_from_cookie_and_query(
 				s.data = (u_char *)&fdString->value;
 			}
 
-			// Find evidence in cookie
+			// Find evidence in cookie. NGINX gives the value as a pointer
+			// and a length, with no terminator.
 			if (has_cookie_value(r, &s, &cookie) == true) {
+				cookieValue = terminated_copy(r, &cookie);
+				if (cookieValue == NULL) {
+					break;
+				}
 				EvidenceAddString(
 					evidence,
 					FIFTYONE_DEGREES_EVIDENCE_COOKIE,
 					(const char *)s.data,
-					(const char *)cookie.data);
+					cookieValue);
 			}
 
 			// Find evidence in query string
@@ -1859,12 +1937,15 @@ static int is_header_allowed_for_UA_UACH_mode(const char * const headerName) {
  * @param results the results to hold the return value of the detection
  * @param r the http request that contains the evidence
  * @param multiMode describes which headers to use for evidence.
+ * @param userAgent a User-Agent to use in place of the User-Agent header, or
+ * NULL or empty to use the header.
  * @return an array of evidence
  */
 static EvidenceKeyValuePairArray *get_evidence(
 	ResultsHash *results,
 	ngx_http_request_t *r,
-	ngx_http_51D_multi_header_mode multiMode) {
+	ngx_http_51D_multi_header_mode multiMode,
+	ngx_str_t *userAgent) {
 	DataSetHash *dataSet =
 		(DataSetHash *)results->b.b.dataSet;
 	ngx_table_elt_t *searchResult;
@@ -1896,12 +1977,29 @@ static EvidenceKeyValuePairArray *get_evidence(
 			searchResult =
 				search_headers_in(
 					r, (u_char *)headerName, ngx_strlen(headerName));
-			if (searchResult) {
+			// A User-Agent the caller gives takes the place of the header's.
+			// It goes in as a header, as a component with any query evidence
+			// is matched from that alone, without the other headers.
+			ngx_str_t *headerValue = NULL;
+			if (userAgent != NULL && userAgent->len > 0 &&
+				ngx_strcasecmp(
+					(u_char *)headerName,
+					(u_char *)NGX_HTTP_51D_HEADER_USER_AGENT) == 0) {
+				headerValue = userAgent;
+			}
+			else if (searchResult) {
+				headerValue = &searchResult->value;
+			}
+			if (headerValue != NULL) {
+				const char *value = terminated_copy(r, headerValue);
+				if (value == NULL) {
+					return evidence;
+				}
 				EvidenceAddString(
 					evidence,
 					FIFTYONE_DEGREES_EVIDENCE_HTTP_HEADER_STRING,
 					headerName,
-					(const char *)searchResult->value.data);
+					value);
 			}
 
 			// Find evidence in query string
@@ -1937,13 +2035,13 @@ static EvidenceKeyValuePairArray *get_evidence(
 
 /**
  * Get match function. Gets a match for either a single User-Agent or
- * all request headers. With no bits set in multi it makes no detection and
- * leaves the results of the last match as they are.
+ * all request headers.
  *
  * @param fdmcf module main config.
  * @param r the current HTTP request.
  * @param multi Bit mask: what headers to use.
- * @param userAgent pointer to the user agent to perform the match on.
+ * @param userAgent the User-Agent for a match of a User-Agent alone, or for a
+ * client hints match the User-Agent to use in place of the header's.
  * @return Nginx status code.
  */
 static ngx_uint_t ngx_http_51D_get_match(
@@ -1955,11 +2053,8 @@ static ngx_uint_t ngx_http_51D_get_match(
 	ResultsHash *results = fdmcf->results;
 
 	// A worker uses these results for every request, so each detection starts
-	// with no override values. No mode bits means no detection, and the caller
-	// reads the last match, so that match keeps its values.
-	if (multi != 0) {
-		fiftyoneDegreesOverrideValuesReset(results->b.b.overrides);
-	}
+	// with no override values.
+	fiftyoneDegreesOverrideValuesReset(results->b.b.overrides);
 
 	EXCEPTION_CREATE
 	// If single requested, match for single User-Agent.
@@ -1978,8 +2073,12 @@ static ngx_uint_t ngx_http_51D_get_match(
 	}
 	else if (multi & ngx_http_51D_multi_mode_mask_non_ua_only)
 	{
-		EvidenceKeyValuePairArray *evidence =
-			get_evidence(results, r, multi);
+		EvidenceKeyValuePairArray *evidence = get_evidence(
+			results,
+			r,
+			multi,
+			multi == ngx_http_51D_multi_mode_mask_client_hints ?
+				userAgent : NULL);
 		if (evidence != NULL) {
 			ResultsHashFromEvidence(
 				results,
@@ -2001,70 +2100,28 @@ static ngx_uint_t ngx_http_51D_get_match(
 }
 
 /**
- * Remove Unknown string from a given string and updated
- * the number of characers added with 'Unknown' being removed.
- * @param dest pointer to the string to be updated
- * @param charsAdded number of characters added to the string
- * that might contains Unknown. This will be updated after
- * 'Unknown' string is removed.
- */
-static void removeUnknown(char *dest, ngx_int_t *charsAdded)
-{
-	const char *unknown = "Unknown";
-	size_t unknownLen = ngx_strlen(unknown);	
-	size_t destLen = ngx_strlen(dest);
-	size_t memToMove = 0;
-	dest = dest + (destLen - *charsAdded);
-
-	char *unknownPos = NULL;
-	while (*charsAdded > 0 &&
-		(unknownPos = ngx_strstr(dest, unknown)) != NULL) {
-		*charsAdded -= unknownLen;
-		memToMove = ngx_strlen(unknownPos) - unknownLen;
-		ngx_memmove(unknownPos, unknownPos + unknownLen, memToMove);
-		unknownPos[memToMove] = '\0';
-		dest = unknownPos;
-	}
-}
-
-/**
  * Get value function. Gets the requested value for the current match and
  * appends the value to the list of values separated by the delimiter specified
- * with 51D_valueSeparator.
+ * with 51D_valueSeparator. A property with no value adds
+ * FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE, so that there is a value for each
+ * property requested.
  * @param fdmcf 51Degrees module main config.
  * @param r the current HTTP request.
  * @param values_string the string to append the returned value to.
  * @param requiredPropertyName the name of the property to get the value for.
  * @param length the size allocated to the values_string variable.
- * @param includeNotAvailable whether or not, property whose hasValues=false or
- * value is 'Unknown' should be included as part of the valuesString. In all cases
- * whether properties are required by "51D_match_*" directives, this has to be 1
- * so that the values returned match the number of property required. Where this
- * is called by "51D_set_resp_headers", this is not required since they won't be
- * valid.
- * @param customSeparator a separator to use instead of the 51D_value_separator.
- * This is normally used for internal construction of string such as Client Hints
- * response headers list where separator has to be ','.
  */
 void ngx_http_51D_get_value(
 	ngx_http_51D_main_conf_t *fdmcf,
 	ngx_http_request_t *r,
 	char *values_string,
 	const char *requiredPropertyName,
-	size_t length,
-	ngx_uint_t includeNotAvailable,
-	const char *customSeparator) {
+	size_t length) {
 	size_t remainingLength = length - strlen(values_string);
 	ResultsHash *results = fdmcf->results;
 	DataSetHash *dataSet =
 		(DataSetHash *)results->b.b.dataSet;
-	const char *valueDelimiter;
-	if (customSeparator == NULL) {
-		valueDelimiter = (const char *)fdmcf->valueSeparator.data;
-	}
-	else {
-		valueDelimiter = (const char *)customSeparator;
-	}
+	const char *valueDelimiter = (const char *)fdmcf->valueSeparator.data;
 	ngx_int_t charsAdded = 0;
 	char *dest = values_string + strlen(values_string);
 
@@ -2181,13 +2238,8 @@ void ngx_http_51D_get_value(
 						exception->status,
 						(const char *)fdmcf->dataFile.data);
 				}
-
-				// Remove 'Unknown' string.
-				if (!includeNotAvailable) {
-					removeUnknown(dest, &charsAdded);
-				}
 			}
-			else if (includeNotAvailable) {
+			else {
 				charsAdded = snprintf(
 					dest, remainingLength,
 					"%s",
@@ -2213,26 +2265,31 @@ void ngx_http_51D_get_value(
 }
 
 /**
- * Get the user agent using the header name specified by the user in the
- * configuration. This is only applied to the single match.
+ * Get the User-Agent for a single match. The variable the directive names
+ * gives it if the variable has a value. Otherwise the request's User-Agent
+ * header does, as a value from the query takes precedence over a header only
+ * when there is one.
+ * @param r the HTTP request.
+ * @param data the directive, or NULL for the User-Agent header.
+ * @return the User-Agent, which is empty if there is none, or NULL if memory
+ * could not be allocated.
  */
 static ngx_str_t*
 ngx_http_51D_get_user_agent(
 	ngx_http_request_t *r,
 	ngx_http_51D_data_to_set *data)
 {
-	ngx_str_t *userAgent;
-	// Get the User-Agent from the request or variable.
+	ngx_str_t *userAgent = NULL;
 	if (data != NULL && (int)data->variableName.len > 0) {
 		userAgent = get_evidence_from_query_string_base(r, &data->variableName);
+		if (userAgent == NULL || userAgent->len > 0) {
+			return userAgent;
+		}
 	}
-	else if (r->headers_in.user_agent != NULL) {
-		userAgent = &r->headers_in.user_agent[0].value;
+	if (r->headers_in.user_agent != NULL) {
+		return &r->headers_in.user_agent[0].value;
 	}
-	else {
-		userAgent = empty_string(r);
-	}
-	return userAgent;
+	return userAgent != NULL ? userAgent : empty_string(r);
 }
 
 /**
@@ -2243,11 +2300,7 @@ ngx_http_51D_get_user_agent(
  * @param header a header to construct value string for.
  * @param haveMatch whether a match has already been perfomed for the
  * input User-Agents.
- * @param includeNotAvailable whether not available property (e.g. 'Unknown'
- * or hasValues=false) should be included in the value string.
  * @param userAgent a User-Agent string to perform the match on.
- * @param customSeparator custom separator to be used instead of the
- * 51D_value_separator.
  * @ return an escaped value string. NULL if error occurred.
  */
 u_char *getEscapedMatchedValueString(
@@ -2255,9 +2308,7 @@ u_char *getEscapedMatchedValueString(
 	ngx_http_51D_main_conf_t *fdmcf,
 	ngx_http_51D_data_to_set *header,
 	int haveMatch,
-	ngx_uint_t includeNotAvailable,
-	ngx_str_t *userAgent,
-	const char *customSeparator) {
+	ngx_str_t *userAgent) {
 	memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
 
 	// Get a match. If there are multiple instances of
@@ -2281,9 +2332,7 @@ u_char *getEscapedMatchedValueString(
 			r,
 			fdmcf->valueString,
 			(const char *)header->property[property_index]->data,
-			FIFTYONE_DEGREES_MAX_STRING,
-			includeNotAvailable,
-			customSeparator);
+			FIFTYONE_DEGREES_MAX_STRING);
 	}
 
 	// Escape characters which cannot be added in a header value, most
@@ -2327,13 +2376,17 @@ process(ngx_http_request_t *r,
 		int haveMatch,
 		ngx_str_t *userAgent) {
 	u_char *escapedValueString = getEscapedMatchedValueString(
-		r, fdmcf, header, haveMatch, 1, userAgent, NULL);
+		r, fdmcf, header, haveMatch, userAgent);
 	if (escapedValueString == NULL) {
 		return NGX_ERROR;
 	}
 
 	// For each property value pair, set a new header name and value.
 	h[matchIndex] = ngx_list_push(&r->headers_in.headers);
+	if (h[matchIndex] == NULL) {
+		report_insufficient_memory_status(r->connection->log);
+		return NGX_ERROR;
+	}
 	h[matchIndex]->key.data = (u_char *)header->headerName.data;
 	h[matchIndex]->key.len = ngx_strlen(h[matchIndex]->key.data);
 	h[matchIndex]->hash = ngx_hash_key(h[matchIndex]->key.data, h[matchIndex]->key.len);
@@ -2364,6 +2417,10 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 	int totalHeaderCount, matchConfIndex;
 	ngx_str_t *userAgent, *nextUserAgent;
 
+	// The User-Agent of the match the results hold, if that is a match of a
+	// User-Agent alone made for this request.
+	ngx_str_t *matchedUserAgent = NULL;
+
 	if (r->main->internal ||
 		ngx_http_51D_shm_resource_manager == NULL ||
 		r->headers_in.headers.last == NULL) {
@@ -2384,17 +2441,18 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 					   matchConf[1]->headerCount +
 					   matchConf[2]->headerCount;
 
-	// C99 supports flexible array size.
+	// If no headers are specified in this location, tell nginx
+	// this handler is done. This comes before the list of headers is
+	// declared, because an array of variable length must not be empty.
+	if ((int)totalHeaderCount == 0) {
+		return NGX_DECLINED;
+	}
+
 	ngx_table_elt_t *h[totalHeaderCount];
 	memset(h, 0, totalHeaderCount * sizeof(ngx_table_elt_t *));
 
 	userAgent = ngx_http_51D_get_user_agent(r, NULL);
 
-	// If no headers are specified in this location, tell nginx
-	// this handler is done.
-	if ((int)totalHeaderCount == 0) {
-		return NGX_DECLINED;
-	}
 	// Look for single User-Agent matches, then multiple HTTP header
 	// matches. Single and multi matches are done separately to reuse
 	// a match instead of retrieving it multiple times. Start with
@@ -2417,7 +2475,15 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 				if ((currentHeader->multi & (1<<rawMulti)) &&
 					(int)currentHeader->variableName.len <= 0 &&
 					userAgent != NULL) {
+					// A new match replaces the one the results hold.
+					if (haveMatch == 0) {
+						matchedUserAgent = NULL;
+					}
 					haveMatch = (process(r, fdmcf, currentHeader, h, matchIndex, haveMatch, userAgent) == NGX_OK);
+					if (haveMatch &&
+						rawMulti == ngx_http_51D_multi_mode_bit_ua_only) {
+						matchedUserAgent = userAgent;
+					}
 					matchIndex++;
 				}
 				// Look at the next header.
@@ -2426,26 +2492,71 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 		}
 	}
 
-	userAgent = &(ngx_str_t)ngx_string("");
+	// Perform the matches which use a User-Agent from a variable. The results
+	// are only reused when they hold a match of the same User-Agent made for
+	// this request.
 	for (matchConfIndex = 0;
 		matchConfIndex < FIFTYONE_DEGREES_CONFIG_LEVELS;
 		matchConfIndex++) {
 		currentHeader = matchConf[matchConfIndex]->header;
 		while (currentHeader != NULL) {
-			if ((currentHeader->multi & ngx_http_51D_multi_mode_mask_ua_only) && (int)currentHeader->variableName.len > 0) {
+			if ((currentHeader->multi & ngx_http_51D_multi_mode_mask_ua_only) &&
+				(int)currentHeader->variableName.len > 0) {
 				nextUserAgent = ngx_http_51D_get_user_agent(r, currentHeader);
 				if (nextUserAgent != NULL) {
-					if (userAgent != NULL &&
-						strcmp(
-							(const char *)userAgent->data,
-							(const char *)nextUserAgent->data) == 0) {
-						const int newHaveMatch = 1;
-						process(r, fdmcf, currentHeader, h, matchIndex, newHaveMatch, userAgent);
+					if (matchedUserAgent != NULL &&
+						matchedUserAgent->len == nextUserAgent->len &&
+						ngx_strncmp(
+							matchedUserAgent->data,
+							nextUserAgent->data,
+							nextUserAgent->len) == 0) {
+						process(r, fdmcf, currentHeader, h, matchIndex, 1,
+							matchedUserAgent);
+					}
+					else if (process(r, fdmcf, currentHeader, h, matchIndex, 0,
+						nextUserAgent) == NGX_OK) {
+						matchedUserAgent = nextUserAgent;
 					}
 					else {
-						userAgent = nextUserAgent;
-						const int newHaveMatch = 0;
-						process(r, fdmcf, currentHeader, h, matchIndex, newHaveMatch, userAgent);
+						matchedUserAgent = NULL;
+					}
+					matchIndex++;
+				}
+			}
+			currentHeader = currentHeader->next;
+		}
+	}
+
+	// Perform the client hints matches with a User-Agent from a variable. A
+	// variable with no value supplies no User-Agent, so the header's is used.
+	// A match is only reused for the same value.
+	ngx_str_t *hintsUserAgent = NULL;
+	for (matchConfIndex = 0;
+		matchConfIndex < FIFTYONE_DEGREES_CONFIG_LEVELS;
+		matchConfIndex++) {
+		currentHeader = matchConf[matchConfIndex]->header;
+		while (currentHeader != NULL) {
+			if ((currentHeader->multi &
+					ngx_http_51D_multi_mode_mask_client_hints) &&
+				(int)currentHeader->variableName.len > 0) {
+				nextUserAgent = get_evidence_from_query_string_base(
+					r, &currentHeader->variableName);
+				if (nextUserAgent != NULL) {
+					if (hintsUserAgent != NULL &&
+						hintsUserAgent->len == nextUserAgent->len &&
+						ngx_strncmp(
+							hintsUserAgent->data,
+							nextUserAgent->data,
+							nextUserAgent->len) == 0) {
+						process(r, fdmcf, currentHeader, h, matchIndex, 1,
+							hintsUserAgent);
+					}
+					else if (process(r, fdmcf, currentHeader, h, matchIndex, 0,
+						nextUserAgent) == NGX_OK) {
+						hintsUserAgent = nextUserAgent;
+					}
+					else {
+						hintsUserAgent = NULL;
 					}
 					matchIndex++;
 				}
@@ -2492,6 +2603,194 @@ static ngx_table_elt_t *findResponseHeader(ngx_http_request_t *r, ngx_str_t head
 }
 
 /**
+ * Check whether a comma separated list holds a part.
+ * @param list the list to search.
+ * @param part the part to search for.
+ * @param length the length of the part.
+ * @return 1 if the list holds the part, otherwise 0.
+ */
+static ngx_uint_t hasPart(ngx_str_t *list, u_char *part, size_t length) {
+	u_char *start, *next, *end = list->data + list->len;
+	for (start = list->data; start < end; start = next + 1) {
+		next = ngx_strlchr(start, end, ',');
+		if (next == NULL) {
+			next = end;
+		}
+		if ((size_t)(next - start) == length &&
+			ngx_strncmp(start, part, length) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/**
+ * Get the value of a response header from its SetHeader properties, as the
+ * Set Headers element of the Pipeline specification does. A property with no
+ * value, or with the value Unknown, adds nothing. Each value is split at its
+ * commas and each part is added once.
+ * @param r the current HTTP request.
+ * @param fdmcf 51Degrees module main config.
+ * @param header the response header to get the value of.
+ * @param value set to the value, which is empty if nothing was added.
+ * @return NGX_OK, or NGX_ERROR if memory could not be allocated.
+ */
+static ngx_int_t getRespHeaderValue(
+	ngx_http_request_t *r,
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_51D_data_to_set *header,
+	ngx_str_t *value) {
+	ResultsHash *results = fdmcf->results;
+	DataSetHash *dataSet = (DataSetHash *)results->b.b.dataSet;
+	u_char *data, *part, *partEnd, *next, *end;
+	size_t length;
+	ngx_uint_t i;
+	int propertyIndex;
+
+	value->len = 0;
+	value->data = NULL;
+	for (i = 0; i < header->propertyCount; i++) {
+		EXCEPTION_CREATE
+		propertyIndex = PropertiesGetRequiredPropertyIndexFromName(
+			dataSet->b.b.available,
+			(const char *)header->property[i]->data);
+		if (propertyIndex < 0 ||
+			ResultsHashGetHasValues(results, propertyIndex, exception) == false) {
+			continue;
+		}
+		ResultsHashGetValuesStringByRequiredPropertyIndex(
+			results,
+			propertyIndex,
+			fdmcf->valueString,
+			FIFTYONE_DEGREES_MAX_STRING,
+			",",
+			exception);
+		if (EXCEPTION_FAILED) {
+			report_status(
+				r->connection->log,
+				exception->status,
+				(const char *)fdmcf->dataFile.data);
+			continue;
+		}
+		if (ngx_strcasecmp(
+			(u_char *)fdmcf->valueString, (u_char *)"Unknown") == 0) {
+			continue;
+		}
+
+		// The parts of the value and a comma before each can be at most one
+		// character longer than the value.
+		length = ngx_strlen(fdmcf->valueString);
+		data = ngx_pnalloc(r->pool, value->len + length + 1);
+		if (data == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		if (value->len > 0) {
+			ngx_memcpy(data, value->data, value->len);
+		}
+		value->data = data;
+
+		// Add each part without the white space around it. An empty part
+		// would make the list invalid, so it is left out.
+		end = (u_char *)fdmcf->valueString + length;
+		for (part = (u_char *)fdmcf->valueString; part < end; part = next + 1) {
+			next = ngx_strlchr(part, end, ',');
+			if (next == NULL) {
+				next = end;
+			}
+			partEnd = next;
+			while (part < partEnd && (*part == ' ' || *part == '\t')) {
+				part++;
+			}
+			while (partEnd > part &&
+				(partEnd[-1] == ' ' || partEnd[-1] == '\t')) {
+				partEnd--;
+			}
+			if (partEnd > part && hasPart(value, part, partEnd - part) == 0) {
+				if (value->len > 0) {
+					value->data[value->len++] = ',';
+				}
+				ngx_memcpy(value->data + value->len, part, partEnd - part);
+				value->len += partEnd - part;
+			}
+		}
+	}
+	return NGX_OK;
+}
+
+/**
+ * Add a response header from its SetHeader properties. If the response
+ * already has the header then the value is added to the end of it, as the web
+ * integration feature of the Pipeline specification describes, or replaces it
+ * if it is empty. An empty value adds nothing, as an empty list is sent as no
+ * header at all.
+ * @param r the current HTTP request.
+ * @param fdmcf 51Degrees module main config.
+ * @param header the response header to add.
+ * @return NGX_OK, or NGX_ERROR if memory could not be allocated.
+ */
+static ngx_int_t addRespHeader(
+	ngx_http_request_t *r,
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_51D_data_to_set *header) {
+	ngx_table_elt_t *h;
+	ngx_str_t value;
+	size_t escapedChars;
+	u_char *data, *end;
+
+	if (getRespHeaderValue(r, fdmcf, header, &value) != NGX_OK) {
+		return NGX_ERROR;
+	}
+	if (value.len == 0) {
+		return NGX_OK;
+	}
+
+	// Escape characters which cannot be added in a header value, most
+	// importantly '\n' and '\r'.
+	escapedChars = (size_t)ngx_escape_json(NULL, value.data, value.len);
+	if (escapedChars > 0) {
+		data = ngx_pnalloc(r->pool, value.len + escapedChars);
+		if (data == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		ngx_escape_json(data, value.data, value.len);
+		value.data = data;
+		value.len += escapedChars;
+	}
+
+	h = findResponseHeader(r, header->headerName);
+	if (h == NULL) {
+		h = ngx_list_push(&r->headers_out.headers);
+		if (h == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		h->key = header->headerName;
+		h->hash = ngx_hash_key(h->key.data, h->key.len);
+		h->value = value;
+		h->lowcase_key = header->lowerHeaderName.data;
+#if nginx_version >= 1023000
+		h->next = NULL;
+#endif
+	}
+	else if (h->value.len == 0) {
+		// An empty value is no list at all, so the value replaces it rather
+		// than following an empty part.
+		h->value = value;
+	}
+	else {
+		data = ngx_pnalloc(r->pool, h->value.len + 1 + value.len);
+		if (data == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		end = ngx_cpymem(data, h->value.data, h->value.len);
+		*end++ = ',';
+		ngx_memcpy(end, value.data, value.len);
+		h->value.data = data;
+		h->value.len += 1 + value.len;
+	}
+	return NGX_OK;
+}
+
+/**
  * Header filter for response message. This is called first in the header
  * filter change. It then call subsequent filter in the chain with the updated
  * response.
@@ -2500,16 +2799,20 @@ static ngx_table_elt_t *findResponseHeader(ngx_http_request_t *r, ngx_str_t head
  */
 static ngx_int_t
 ngx_http_51D_header_filter(ngx_http_request_t *r) {
-	ngx_int_t rc;
-	ngx_buf_t *b;
-	ngx_chain_t out;
 	ngx_http_51D_loc_conf_t *fdlcf;
 	ngx_http_51D_srv_conf_t *fdscf;
 	ngx_http_51D_main_conf_t *fdmcf;
 	ngx_http_51D_match_conf_t *lMatchConf, *sMatchConf, *mMatchConf;
+	ngx_http_51D_body_ctx_t *ctx;
 	ngx_str_t *userAgent;
+	const char *value;
 	size_t contentLength = 0;
-	ngx_uint_t i = 0;
+#if nginx_version >= 1023000
+	ngx_table_elt_t *cacheControl;
+#else
+	ngx_table_elt_t **cacheControls;
+	ngx_uint_t i;
+#endif
 
 	if (ngx_http_51D_shm_resource_manager == NULL ||
 		r->headers_in.headers.last == NULL) {
@@ -2543,48 +2846,19 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 	}
 
 
-	// Setting the headers
-	if (setHeaders) {
-		ngx_table_elt_t *h;
+	// Setting the headers. Other requests on this worker can have been matched
+	// since this request's match directives were, so the headers have a match
+	// of their own.
+	if (setHeaders && fdmcf->setRespHeader != NULL) {
 		ngx_http_51D_data_to_set *currentHeader = fdmcf->setRespHeader;
-		for (i = 0; currentHeader != NULL; i++) {
-			u_char *escapedValueString = getEscapedMatchedValueString(
-				r, fdmcf, currentHeader, i, 0, NULL, ",");
-			if (escapedValueString == NULL) {
+		if (ngx_http_51D_get_match(
+			fdmcf, r, currentHeader->multi, NULL) != NGX_OK) {
+			return NGX_ERROR;
+		}
+		for (; currentHeader != NULL; currentHeader = currentHeader->next) {
+			if (addRespHeader(r, fdmcf, currentHeader) != NGX_OK) {
 				return NGX_ERROR;
 			}
-
-			ngx_table_elt_t *header = findResponseHeader(r, currentHeader->headerName);
-
-			if (header == NULL) {
-				// For each property value pair, set a new header name and value.
-				h = ngx_list_push(&r->headers_out.headers);
-				h->key.data = (u_char *)currentHeader->headerName.data;
-				h->key.len = ngx_strlen(h->key.data);
-				h->hash = ngx_hash_key(h->key.data, h->key.len);
-				h->value.data = escapedValueString;
-				h->value.len = ngx_strlen(h->value.data);
-				h->lowcase_key = (u_char *)currentHeader->lowerHeaderName.data;
-			}
-			else {
-				size_t len = header->value.len + ngx_strlen(escapedValueString) + ngx_strlen(",") + 1;
-				u_char *newHeaderValue = (u_char *)ngx_palloc(r->pool, len);
-				if (newHeaderValue == NULL) {
-					report_insufficient_memory_status(r->connection->log);
-					return NGX_ERROR;
-				}
-
-				ngx_sprintf(
-					newHeaderValue,
-					"%s%s%s",
-					header->value.data,
-					",",
-					escapedValueString) ;
-				newHeaderValue[len] = '\0';
-				header->value.data = newHeaderValue;
-				header->value.len = len;
-			}
-			currentHeader = currentHeader->next;
 		}
 	}
 
@@ -2622,24 +2896,90 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 				r,
 				fdmcf->valueString,
 				(const char *)lMatchConf->body->property[0]->data,
-				FIFTYONE_DEGREES_MAX_STRING,
-				1,
-				NULL);
+				FIFTYONE_DEGREES_MAX_STRING);
 		}
 
-		// Send header
-		contentLength = ngx_strlen(fdmcf->valueString);
+		// The body is a copy of this request's value in the request's pool,
+		// so the value cannot change after the header is sent.
+		value = fdmcf->valueString;
+		contentLength = ngx_strlen(value);
+		if (contentLength == 0 ||
+			ngx_strcmp(value, FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) == 0) {
+			value = FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE;
+			contentLength = ngx_strlen(value);
+		}
+		ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_51D_body_ctx_t));
+		if (ctx == NULL) {
+			return NGX_ERROR;
+		}
+		ctx->body.data = ngx_pnalloc(r->pool, contentLength);
+		if (ctx->body.data == NULL) {
+			return NGX_ERROR;
+		}
+		ngx_memcpy(ctx->body.data, value, contentLength);
+		ctx->body.len = contentLength;
+		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
+
+		// Send header. What the content handler or an upstream said about
+		// its body (status line, length, encoding, range, validators, how
+		// long it may be cached) is for a body that is not sent, and the
+		// value is sent whole. The location's own configuration sets how
+		// long the value may be cached. A replaced answer other than 200,
+		// from NGINX or an upstream (a 404 where the script path has no
+		// file, a 412, a 304 with no body), has a Content-Type for its own
+		// body or none, so the value takes the location's. A 200 keeps its
+		// Content-Type.
+		if (r->headers_out.status != NGX_HTTP_OK) {
+			r->headers_out.content_type.len = 0;
+			r->headers_out.content_type.data = NULL;
+			r->headers_out.content_type_len = 0;
+			r->headers_out.content_type_lowcase = NULL;
+			r->headers_out.content_type_hash = 0;
+			r->headers_out.charset.len = 0;
+			if (ngx_http_set_content_type(r) != NGX_OK) {
+				return NGX_ERROR;
+			}
+		}
 		r->headers_out.status = NGX_HTTP_OK;
-		if (contentLength > 0 &&
-			ngx_strcmp(
-				fdmcf->valueString,
-				FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) != 0) {
-			r->headers_out.content_length_n = contentLength;
+		ngx_str_null(&r->headers_out.status_line);
+		ngx_http_clear_content_length(r);
+		r->headers_out.content_length_n = contentLength;
+		if (r->headers_out.content_encoding != NULL) {
+			r->headers_out.content_encoding->hash = 0;
+			r->headers_out.content_encoding = NULL;
 		}
-		else {
-			r->headers_out.content_length_n =
-				ngx_strlen(FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE);
+		if (r->headers_out.content_range != NULL) {
+			r->headers_out.content_range->hash = 0;
+			r->headers_out.content_range = NULL;
 		}
+		ngx_http_clear_accept_ranges(r);
+		ngx_http_clear_last_modified(r);
+		ngx_http_clear_etag(r);
+		if (r->headers_out.expires != NULL) {
+			r->headers_out.expires->hash = 0;
+			r->headers_out.expires = NULL;
+		}
+#if nginx_version >= 1023000
+		for (cacheControl = r->headers_out.cache_control;
+			cacheControl != NULL;
+			cacheControl = cacheControl->next) {
+			cacheControl->hash = 0;
+		}
+		r->headers_out.cache_control = NULL;
+#else
+		cacheControls = r->headers_out.cache_control.elts;
+		for (i = 0; i < r->headers_out.cache_control.nelts; i++) {
+			cacheControls[i]->hash = 0;
+		}
+		r->headers_out.cache_control.nelts = 0;
+		// expires reuses the array's first item when the array exists, and
+		// that item is now hidden, so it starts a new array instead.
+		r->headers_out.cache_control.elts = NULL;
+#endif
+		r->allow_ranges = 0;
+		// The value has no validators, so a conditional request is not
+		// checked against it and the value is always sent.
+		r->disable_not_modified = 1;
 	}
 	return ngx_http_next_header_filter(r);
 }
@@ -2655,76 +2995,41 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
  */
 static ngx_int_t
 ngx_http_51D_body_filter(ngx_http_request_t *r, ngx_chain_t *in) {
-	ngx_int_t rc;
 	ngx_buf_t *b;
-	ngx_chain_t out;
-	ngx_http_51D_loc_conf_t *fdlcf;
-	ngx_http_51D_main_conf_t *fdmcf;
-	ngx_http_51D_match_conf_t *matchConf;
-	ngx_str_t *userAgent;
-	size_t contentLength = 0;
+	ngx_chain_t out, *cl;
+	ngx_http_51D_body_ctx_t *ctx;
 
-	if (ngx_http_51D_shm_resource_manager == NULL ||
-		r->headers_in.headers.last == NULL) {
+	ctx = ngx_http_get_module_ctx(r, ngx_http_51D_module);
+	if (ctx == NULL) {
 		return ngx_http_next_body_filter(r, in);
 	}
 
-	// Get 51Degrees configs.
-	fdlcf = ngx_http_get_module_loc_conf(r, ngx_http_51D_module);
-	fdmcf = ngx_http_get_module_main_conf(r, ngx_http_51D_module);
-
-	matchConf = &fdlcf->matchConf;
-
-	if (matchConf->body != NULL) {
-		memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
-
-		// Get the value string for the required property
-		// There should only be one property since only
-		// content that is supported is a javascript. 
-		if (matchConf->body->propertyCount > 0) {
-			ngx_http_51D_get_value(
-				fdmcf,
-				r,
-				fdmcf->valueString,
-				(const char *)matchConf->body->property[0]->data,
-				FIFTYONE_DEGREES_MAX_STRING,
-				1,
-				NULL);
-		}
-
-		// Send body
-		b = ngx_calloc_buf(r->pool);
-		if (b == NULL) {
-			return NGX_ERROR;
-		}
-
-		b->last_buf = (r == r->main) ? 1 : 0;
-		b->last_in_chain = 1;
-
-		b->memory = 1;
-
-		contentLength = ngx_strlen(fdmcf->valueString);
-		if (contentLength > 0 &&
-			ngx_strcmp(
-				fdmcf->valueString,
-				FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) != 0) {
-			b->pos = (u_char *) fdmcf->valueString;
-		}
-		else {
-			contentLength = ngx_strlen(FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE);
-			b->pos = (u_char *) FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE;
-		}
-		b->last = b->pos + contentLength;
-
-		out.buf = b;
-		out.next = NULL;
-
-		rc = ngx_http_next_body_filter(r, &out);
+	// The body the content handler or an upstream gives is not sent, so
+	// each of its buffers is marked as consumed.
+	for (cl = in; cl != NULL; cl = cl->next) {
+		cl->buf->pos = cl->buf->last;
+		cl->buf->file_pos = cl->buf->file_last;
 	}
-	else {
-		rc = ngx_http_next_body_filter(r, in);
+
+	if (ctx->sent) {
+		return ngx_http_next_body_filter(r, NULL);
 	}
-	return rc;
+	ctx->sent = 1;
+
+	b = ngx_calloc_buf(r->pool);
+	if (b == NULL) {
+		return NGX_ERROR;
+	}
+	b->last_buf = (r == r->main) ? 1 : 0;
+	b->last_in_chain = 1;
+	b->memory = 1;
+	b->pos = ctx->body.data;
+	b->last = ctx->body.data + ctx->body.len;
+
+	out.buf = b;
+	out.next = NULL;
+
+	return ngx_http_next_body_filter(r, &out);
 }
 
 /**
@@ -2750,7 +3055,8 @@ set_data(
 	int propertiesCount,
 	ngx_http_51D_main_conf_t *fdmcf)
 {
-	char *tok, *tokPos = NULL, *saveptr = NULL;
+	char *tok, *saveptr = NULL;
+	const char *tokPos = NULL;
 
 	// Allocate space for the properties array.
 	data->property =
@@ -2764,7 +3070,7 @@ set_data(
 	while (tok != NULL) {
 		data->property[data->propertyCount] =
 			(ngx_str_t *)ngx_palloc(cf->pool, sizeof(ngx_str_t));
-		if (data->property == NULL) {
+		if (data->property[data->propertyCount] == NULL) {
 			report_insufficient_memory_status(cf->log);
 			return NGX_CONF_ERROR;
 		}
@@ -2869,7 +3175,6 @@ ngx_http_51D_set_header(
 	ngx_str_t *value,
 	ngx_http_51D_main_conf_t *fdmcf)
 {
-	char *tok, *tokPos = NULL;
 	int propertiesCount, charPos;
 	char *propertiesString;
 
@@ -2879,6 +3184,11 @@ ngx_http_51D_set_header(
 	// Set the name of the header.
 	header->headerName.data = (u_char *)ngx_palloc(cf->pool, value[1].len + 1);
 	header->lowerHeaderName.data = (u_char *)ngx_palloc(cf->pool, value[1].len + 1);
+	if (header->headerName.data == NULL ||
+		header->lowerHeaderName.data == NULL) {
+		report_insufficient_memory_status(cf->log);
+		return NGX_CONF_ERROR;
+	}
 	ngx_memcpy(header->headerName.data, value[1].data, value[1].len + 1);
 	header->headerName.len = value[1].len;
 	ngx_strlow(header->lowerHeaderName.data, header->headerName.data, header->headerName.len);
@@ -2894,14 +3204,6 @@ ngx_http_51D_set_header(
 			propertiesCount++;
 		}
 	}
-	// Allocate space for the properties array.
-	header->property =
-		(ngx_str_t **)ngx_palloc(cf->pool, sizeof(ngx_str_t *)*propertiesCount);
-	if (header->property == NULL) {
-		report_insufficient_memory_status(cf->log);
-		return NGX_CONF_ERROR;	
-	}
-
 	return set_data(cf, header, value, propertiesString, propertiesCount, fdmcf);
 }
 
@@ -2920,7 +3222,6 @@ ngx_http_51D_set_body(
 	ngx_str_t *value,
 	ngx_http_51D_main_conf_t *fdmcf)
 {
-	char *tok, *tokPos = NULL;
 	int propertiesCount, charPos;
 	char *propertiesString;
 
@@ -2951,14 +3252,6 @@ ngx_http_51D_set_body(
 			0,
 			"51Degrees only one property can be used to get Javascript.");
 		return NGX_CONF_ERROR;
-	}
-
-	// Allocate space for the properties array.
-	body->property =
-		(ngx_str_t **)ngx_palloc(cf->pool, sizeof(ngx_str_t *)*propertiesCount);
-	if (body->property == NULL) {
-		report_insufficient_memory_status(cf->log);
-		return NGX_CONF_ERROR;	
 	}
 
 	return set_data(cf, body, value, propertiesString, propertiesCount, fdmcf);
@@ -3132,9 +3425,7 @@ ngx_conf_t *cf, ngx_command_t *cmd, ngx_http_51D_match_conf_t *matchConf)
 static char *ngx_http_51D_set_conf_resp(
 ngx_conf_t *cf, ngx_command_t *cmd, ngx_http_51D_match_conf_t *matchConf)
 {
-	ngx_http_51D_data_to_set *body;
 	ngx_str_t *value;
-	char *status;
 
 	// Get the arguments from the config.
 	value = cf->args->elts;
