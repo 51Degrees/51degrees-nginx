@@ -21,4 +21,6 @@ jobs:
       dryrun: ${{ inputs.dryrun || false }}
       cache-assets: true
       allow-version-bump: ${{ inputs.allow-version-bump || false }}
+      # Nightly Performance draws the graphs from rc.
+      skip-compare-performance: true
     secrets: inherit
