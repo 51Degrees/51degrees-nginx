@@ -34,7 +34,7 @@ The additional build options for this repo are:
 | `NginxVersion` | string | `1.21.3` | The version of the opensource NGINX code to use for building and testing. |
 | `MemCheck` | bool | `false` | If true the binaries are built in Debug, with memory checks enabled. |
 | `BuildMethod` | string | `dynamic` | Can be either `static` or `dynamic` to determine how the nginx module is built |
-| `FullTests` | bool | `false` | If true, then the full NGINX test suite is run. This should be set to true for the latest NGINX Plus version. |
+| `FullTests` | bool | `false` | If true, then the full NGINX test suite is run. This is set to true for the newest NGINX Plus release that passes the pinned nginx-tests suite. |
 
 `select-options.ps1` chooses what a pull request runs. Every entry runs, and
 the full NGINX test suite only for a change in more than its comments outside

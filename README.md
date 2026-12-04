@@ -182,7 +182,7 @@ The latest releases of 51Degrees NGINX module can be found on [GitHub](https://g
 For the supported platforms and NGINX version, please check the [tested versions page](https://51degrees.com/documentation/_product_summaries__tested_versions.html?utm_source=github&utm_medium=readme&utm_campaign=51degrees-nginx&utm_content=readme.md&utm_term=latest-releases) for latest update. At the time of writing, the followings are tested by the continuous integration pipeline:
 - Platform Ubuntu (ubuntu-latest), 64bit.
 - NGINX version: 1.27.2, 1.27.4, 1.29.0, 1.29.3, 1.29.8 and 1.31.8
-- NGINX Plus release: R33, R34, R35, R36, 37.0.9.1 LTS and 37.3.1.1 CR. Each is built and tested on the open-source NGINX version its release is based on, and the latest, 37.3.1.1 CR, is also tested against NGINX Plus itself.
+- NGINX Plus release: R33, R34, R35, R36, 37.0.9.1 LTS and 37.3.1.1 CR. Each is built and tested on the open-source NGINX version its release is based on, and R36 is also tested against NGINX Plus itself, the newest release that passes NGINX's own pinned test suite.
 
 Pre-built modules are published for the NGINX versions listed by the `all-versions` target in the Makefile. Older versions back to 1.19.0 are expected to work as the module accounts for API changes across this range, but they are no longer routinely tested.
 
