@@ -1,6 +1,6 @@
 # 51Degrees Device Detection and IP Intelligence for NGINX
 
-<img src=".github/images/logo.png" alt="51Degrees" title="Data rewards the curious" width="160">
+<img src="https://raw.githubusercontent.com/51Degrees/51degrees-nginx/main/.github/images/logo.png" alt="51Degrees" title="Data rewards the curious" width="160">
 
 **Real-Time Data in C** NGINX module
 
@@ -359,7 +359,7 @@ The Docker example in `examples/curl` takes the build arguments `_51DEGREES_REPO
 
 The browser test of the JavaScript example takes the address of the page in `_51DEGREES_EXAMPLE_URL`, which the shared browser test suite reads.
 
-CI reads the secrets `_51DEGREES_LICENSE_KEY`, `CACHE_ENCRYPTION_KEY`, `NGINX_PLUS_KEY`, `NGINX_PLUS_CERT`, and `NGINX_PLUS_JWT_TOKEN`, which [ci/README.md](ci/README.md) describes.
+CI reads the secrets `_51DEGREES_LICENSE_KEY`, `CACHE_ENCRYPTION_KEY`, `NGINX_PLUS_KEY`, `NGINX_PLUS_CERT`, and `NGINX_PLUS_JWT_TOKEN`, which [ci/README.md](https://github.com/51Degrees/51degrees-nginx/blob/main/ci/README.md) describes.
 
 ## Test
 All tests are allocated in the `tests` folder.
