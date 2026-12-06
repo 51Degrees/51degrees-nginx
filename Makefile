@@ -319,6 +319,7 @@ endif
 		matchMetrics) echo > build/html/metrics ;; \
 		matchQuery) echo > build/html/query ;; \
 		responseHeaders/responseHeader) cp examples/hash/responseHeaders/response.html build/html/ ;; \
+		jsExample/javascript) echo > build/html/overrides; mkdir -p build/html/jsExample; cp examples/hash/jsExample/index.html build/html/jsExample/ ;; \
 		*) echo > build/html/$(_51DEGREES_API) ;; \
 	esac
 

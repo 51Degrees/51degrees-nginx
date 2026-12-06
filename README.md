@@ -261,7 +261,7 @@ All examples are located in the `examples` folder. Device detection examples are
 |matchQuery.conf|Shows how to perform detection using input from http request query argument|
 |matchMetrics.conf|Shows how to obtain other match metrics of the detection such as drift, difference, method and etc...|
 |responseHeaders|Shows how to enable Client Hints support to request further evidence from User-Agent to provide more accurate detection. This will only be available from the 4.3.0 version onwards.|
-|jsExample|Shows how to use 51D_get_javascript* directive to get the JavaScript to obtain further evidences from the client. To run this example, start NGINX with the included `javascript.conf` set as the configuration file. Once NGINX fully start, open `index.html` in a browser to see that the screen width is now set correctly.|
+|jsExample|Shows how to use 51D_get_javascript* directive to get the JavaScript to obtain further evidences from the client. To run this example, run `make install _51DEGREES_EXAMPLE=jsExample/javascript` and then `./nginx`. Once NGINX has started, open `http://localhost:8888/jsExample/index.html` in a browser to see that the screen width is now set correctly.|
 <br>
 
 To run an example, `make install` writes the getting started example for `_51DEGREES_API` as `build/nginx.conf`, and `_51DEGREES_EXAMPLE` names another in `examples/hash`, for example `make install _51DEGREES_EXAMPLE=config`, filling in its data file and creating the file it serves. Each example's comment gives its request.
@@ -366,6 +366,7 @@ All tests are allocated in the `tests` folder.
 
 To be able to test the 51Degrees module the following libraries are required.
 - Perl 5 and prove Test::Harness
+- The Perl module URI::Escape, which the example tests use (`liburi-perl` on Ubuntu)
 - CMake 3.24 or above
 - .NET 10 SDK, Chrome and Firefox, for the browser test of the JavaScript example
 - curl
@@ -478,7 +479,7 @@ make test-examples _51DEGREES_DD_PATH=[Path to obtained data file] _51DEGREES_IP
 
 ### JavaScript and overrides example test
 The JavaScript and overrides example is tested in Chrome and Firefox by the `ModuleJavaScript` tests of the shared browser test suite, [selenium-api-tests](https://github.com/51Degrees/selenium-api-tests), which finds and starts the browsers and their drivers. `ci/run-integration-tests.ps1` checks the suite out beside this repository and runs it as below. The data file needs the ScreenPixelsWidthJavascript property, which the free Lite data file does not have.
-- Start NGINX with `javascript.conf` as described in the file itself, with `index.html` copied to `build/html/jsExample/index.html` so that NGINX serves the page as well.
+- Run `make install _51DEGREES_EXAMPLE=jsExample/javascript _51DEGREES_DD_PATH=[Path to obtained data file]` and then `./nginx`. `make install` also copies `index.html` to `build/html/jsExample/index.html`, so that NGINX serves the page as well.
 - Check out the suite beside this repository and run:
 ```
 git clone https://github.com/51Degrees/selenium-api-tests.git ../selenium-api-tests
