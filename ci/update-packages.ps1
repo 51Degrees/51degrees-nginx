@@ -29,9 +29,32 @@ if (!$openSourceOf.Count) {
     Write-Error "Failed to parse the list of releases"
 }
 
+# The performance configurations measure the newest open source NGINX that
+# nginx.org supports. If nginx.org cannot be read, they keep the version they
+# have, so the rest of the update still runs.
+$PerformanceSuffix = "_Performance"
+$performanceVersion = $null
+try {
+    Write-Host "Fetching the nginx.org download list..."
+    $download = Invoke-WebRequest "https://nginx.org/en/download.html"
+    $performanceVersion = & $PSScriptRoot/get-newest-nginx.ps1 -Html $download.Content
+    Write-Host "Newest supported open source NGINX: $performanceVersion"
+} catch {
+    Write-Warning "Failed to read the newest NGINX from nginx.org: $_"
+    $current = Get-Content -Raw "$RepoName/ci/options.json" | ConvertFrom-Json
+    $performanceVersion = @($current |
+        Where-Object { $_.Name -like "*$PerformanceSuffix" })[0].NginxVersion
+    if (!$performanceVersion) {
+        Write-Error "There is no current version for the performance configurations"
+    }
+    Write-Warning "The performance configurations keep NGINX $performanceVersion"
+}
+
 # NGINX publishes NGINX Plus R36 and earlier for Ubuntu 24.04 but not for
 # Ubuntu 26.04, which ubuntu-latest now is, so the configuration that installs
-# NGINX Plus for the full test suite runs on 24.04. It keeps its name.
+# NGINX Plus for the full test suite runs on 24.04. It keeps its name. The
+# performance configurations run there too, the platform their graphs have
+# been measured on.
 $NginxPlusImage = 'ubuntu-24.04'
 
 Write-Host "Building options array..."
@@ -41,15 +64,12 @@ foreach ($release in $supportedReleases) {
     foreach ($image in $Images) {
         [void]$options.Add([ordered]@{
             Image = $isLatest ? $NginxPlusImage : $image
-            # The latest version's configuration runs the performance tests
-            # and is named after the image alone, with no NGINX version. The
-            # performance graphs published to the gh-images branch are named
-            # after the configuration, and a stable name keeps the published
-            # graph URLs working across version updates.
+            # The latest version's configuration is named after the image
+            # alone, with no NGINX version, as its package always has been.
             Name = $isLatest ? $image : "$($image)_Nginx$($openSourceOf[$release])"
             NginxVersion = $openSourceOf[$release]
             NginxPlusVersion = $release
-            RunPerformance = $IsLatest # Only run performance if this is the latest NGINX Plus version
+            RunPerformance = $False
             FullTests = $IsLatest # Only run the full NGINX test suite if this is the latest NGINX Plus version
             PackageRequirement = $True
         })
@@ -61,21 +81,33 @@ foreach ($release in $supportedReleases) {
                 NginxVersion = $openSourceOf[$release]
                 MemCheck = $True
             })
-            # The IP intelligence performance graph is published under this
-            # separate configuration name. PackageRequirement is needed for
-            # the publish flow to run the configuration's jobs at all, as
-            # the configure step filters the others out. The performance
-            # script runs only the IP intelligence test for _IPI suffixed
-            # names, see ci/run-performance-tests.ps1. It runs on the device
-            # detection configuration's image, so both graphs are measured
-            # on the same platform.
+            # This configuration's package keeps its name, and is built for
+            # the latest NGINX Plus version's open source NGINX.
             [void]$options.Add([ordered]@{
                 Image = $NginxPlusImage
                 Name = "$($image)_IPI"
                 NginxVersion = $openSourceOf[$release]
-                RunPerformance = $True
+                RunPerformance = $False
                 PackageRequirement = $True
             })
+            # The performance configurations, one for each engine. The
+            # graphs published to the gh-images branch are named after the
+            # configuration, so their names carry no NGINX version and the
+            # graph URLs stay the same when the version changes. The
+            # performance script runs only the IP intelligence test for
+            # _IPI suffixed names, see ci/run-performance-tests.ps1.
+            # PackageRequirement is needed for the performance and publish
+            # flows to run a configuration's jobs at all, as their configure
+            # step filters the others out.
+            foreach ($suffix in "", "_IPI") {
+                [void]$options.Add([ordered]@{
+                    Image = $NginxPlusImage
+                    Name = "$($image)$PerformanceSuffix$suffix"
+                    NginxVersion = $performanceVersion
+                    RunPerformance = $True
+                    PackageRequirement = $True
+                })
+            }
             [void]$options.Add([ordered]@{
                 Image = $image
                 Name = "$($image)_Nginx$($openSourceOf[$release])_MemCheck_Static"
