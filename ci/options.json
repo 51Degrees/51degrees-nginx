@@ -4,7 +4,7 @@
     "Name": "ubuntu-latest",
     "NginxVersion": "1.29.3",
     "NginxPlusVersion": "36",
-    "RunPerformance": true,
+    "RunPerformance": false,
     "FullTests": true,
     "PackageRequirement": true
   },
@@ -18,6 +18,20 @@
     "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_IPI",
     "NginxVersion": "1.29.3",
+    "RunPerformance": false,
+    "PackageRequirement": true
+  },
+  {
+    "Image": "ubuntu-24.04",
+    "Name": "ubuntu-latest_Performance",
+    "NginxVersion": "1.31.10",
+    "RunPerformance": true,
+    "PackageRequirement": true
+  },
+  {
+    "Image": "ubuntu-24.04",
+    "Name": "ubuntu-latest_Performance_IPI",
+    "NginxVersion": "1.31.10",
     "RunPerformance": true,
     "PackageRequirement": true
   },
