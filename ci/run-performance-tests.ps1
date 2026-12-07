@@ -42,9 +42,9 @@ $ipiOnly = $Name -like '*_IPI'
 # cxx/data/device-detection.
 $hashFile = "$repo/cxx/data/device-detection/TAC-HashV41.hash"
 
-# The IP intelligence data file, the free Asn file that ci/fetch-assets.ps1
-# copies into cxx/data/ip-intelligence.
-$asnFile = "$repo/cxx/data/ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi"
+# The IP intelligence data file, the Enterprise file, which
+# ci/fetch-assets.ps1 links into cxx/data/ip-intelligence.
+$ipiFile = "$repo/cxx/data/ip-intelligence/51Degrees-EnterpriseIpiV41.ipi"
 
 $build = New-Item -ItemType directory -Force -Path "$repo/tests/performance/build"
 Push-Location $build
@@ -73,7 +73,7 @@ try {
         # The IP intelligence performance test reads the data file that
         # _51DEGREES_IPI_PATH names, which is set only while it runs.
         Write-Host "Running IP intelligence performance test"
-        $env:_51DEGREES_IPI_PATH = $asnFile
+        $env:_51DEGREES_IPI_PATH = $ipiFile
         try {
             ./runPerf.sh ipi
         } finally {

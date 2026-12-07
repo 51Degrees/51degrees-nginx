@@ -83,6 +83,18 @@ Describe 'The data file the IP intelligence performance test reads in CI' {
     }
 }
 
+Describe 'The data files the performance tests read in CI' {
+    It 'are the Enterprise files, which ci/fetch-assets.ps1 fetches' {
+        $text = Get-Content -Raw -LiteralPath (Join-Path $Repo 'ci/run-performance-tests.ps1')
+        $files = @([regex]::Matches($text, 'cxx/data/[a-z-]+/([^"/]+\.(hash|ipi))') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $files | Should -Be @('51Degrees-EnterpriseIpiV41.ipi', 'TAC-HashV41.hash')
+        foreach ($file in $files) {
+            $Assets | Should -Contain $file
+        }
+    }
+}
+
 Describe 'The data file the Docker example loads in CI' {
     BeforeAll {
         $script:Workflow = Get-Content -Raw -LiteralPath (

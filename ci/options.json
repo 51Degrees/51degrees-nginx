@@ -15,7 +15,7 @@
     "MemCheck": true
   },
   {
-    "Image": "ubuntu-latest",
+    "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_IPI",
     "NginxVersion": "1.29.3",
     "RunPerformance": true,
