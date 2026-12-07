@@ -66,9 +66,11 @@ foreach ($release in $supportedReleases) {
             # the publish flow to run the configuration's jobs at all, as
             # the configure step filters the others out. The performance
             # script runs only the IP intelligence test for _IPI suffixed
-            # names, see ci/run-performance-tests.ps1.
+            # names, see ci/run-performance-tests.ps1. It runs on the device
+            # detection configuration's image, so both graphs are measured
+            # on the same platform.
             [void]$options.Add([ordered]@{
-                Image = $image
+                Image = $NginxPlusImage
                 Name = "$($image)_IPI"
                 NginxVersion = $openSourceOf[$release]
                 RunPerformance = $True
