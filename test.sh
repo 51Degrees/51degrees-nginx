@@ -31,7 +31,10 @@ printf "\n---------------------\n| Writing config file.\n--------------------\n"
 mv build/nginx.conf build/nginx.conf.bkp
 echo "worker_processes 4;" >> build/nginx.conf
 echo "worker_rlimit_core  500M;" >> build/nginx.conf
-echo "working_directory   coredumps/;" >> build/nginx.conf
+## The path is absolute, because NGINX 1.31.8 and later read a relative ##
+## path from the prefix folder, and earlier versions from the folder ##
+## NGINX starts in. ##
+echo "working_directory   $(pwd)/coredumps/;" >> build/nginx.conf
 echo "" >> build/nginx.conf
 echo "load_module modules/ngx_http_51D_module.so;" >> build/nginx.conf
 echo "" >> build/nginx.conf
