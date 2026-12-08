@@ -32,6 +32,28 @@ function Write-Results {
     } | ConvertTo-Json > $summary/results_$ResultsName.json
 }
 
+# Stops the step when NGINX did not answer the benchmark, with NGINX's own
+# messages, as there are then no results to write. Failed requests in a
+# finished run only warn, but a run NGINX never answered fails the step.
+# ApacheBench writes the Complete requests line to a phase's output only
+# when it ran to the end, and stops before that when it cannot reach the
+# server.
+function Assert-Answered {
+    $unanswered = @('calibrate.out', 'process.out' | Where-Object {
+            -not (Select-String -Quiet -SimpleMatch 'Complete requests:' $_ -ErrorAction SilentlyContinue)
+        })
+    if ($unanswered.Count -eq 0) {
+        return
+    }
+    $errorLog = "$repo/build/logs/error.log"
+    # The log grows across runs, so only its end is shown.
+    Write-Host "NGINX error log, last 50 lines, ${errorLog}:"
+    Get-Content $errorLog -Tail 50 -ErrorAction SilentlyContinue | Write-Host
+    Write-Host "NGINX standard error when it started:"
+    Get-Content ./service.error.out -ErrorAction SilentlyContinue | Write-Host
+    throw "NGINX did not answer the performance test on 127.0.0.1:3000, so ApacheBench wrote no Complete requests line to $($unanswered -join ' or ')"
+}
+
 # The IP intelligence results are published under the _IPI suffixed
 # configuration name so that they get their own performance graph. Each
 # configuration runs only its own engine's performance test and writes
@@ -65,6 +87,7 @@ try {
             $env:_51DEGREES_DD_PATH = $null
         }
 
+        Assert-Answered
         Write-Host "Writing device detection performance test results"
         Write-Results $Name
     }
@@ -80,6 +103,7 @@ try {
             $env:_51DEGREES_IPI_PATH = $null
         }
 
+        Assert-Answered
         Write-Host "Writing IP intelligence performance test results"
         Write-Results $Name
     }

@@ -128,8 +128,11 @@ fi
 echo > ../../../build/html/calibrate
 echo > ../../../build/html/process
 
-# Create coredumps folder
+# Create the coredumps folder, and give NGINX its absolute path. NGINX
+# 1.31.8 and later read a relative working_directory from the prefix
+# folder, and earlier versions from the folder NGINX starts in.
 mkdir -p coredumps
+sed -i "s|\${COREDUMPS_DIR}|$ORIGINPATH/coredumps|g" ./nginx.conf
 
 # Backup the current config and replace with the test config
 mv $REPO_DIR/build/nginx.conf $REPO_DIR/build/nginx.conf.bkp

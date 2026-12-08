@@ -2,7 +2,7 @@ worker_processes auto;
 
 load_module ${MODULES_DIR}/ngx_http_51D_ipi_module.so;
 
-working_directory coredumps/;
+working_directory ${COREDUMPS_DIR};
 worker_rlimit_core 500M;
 
 events {
