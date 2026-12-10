@@ -24,14 +24,14 @@
   {
     "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Performance",
-    "NginxVersion": "1.31.10",
+    "NginxVersion": "1.31.11",
     "RunPerformance": true,
     "PackageRequirement": true
   },
   {
     "Image": "ubuntu-24.04",
     "Name": "ubuntu-latest_Performance_IPI",
-    "NginxVersion": "1.31.10",
+    "NginxVersion": "1.31.11",
     "RunPerformance": true,
     "PackageRequirement": true
   },
