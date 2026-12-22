@@ -288,7 +288,9 @@
     },
     "directory": "answers",
     "agentSignature": "Invalid",
-    "isCrawler": true
+    "isCrawler": true,
+    "ruleIsCrawler": false,
+    "rule": "The tag parameter is an sf-string (RFC 9421 section 2.3), so tag=web-bot-auth written as a Token does not count"
   },
   {
     "name": "second-signature-tagged",
