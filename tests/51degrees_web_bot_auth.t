@@ -14,7 +14,9 @@
 # The cases are in web-bot-auth/corpus.json. Each case gives the headers a
 # request sends and whether the Agent Signature Element of the .NET
 # pipeline set IsCrawler for them, with the outcome it gave. So these tests
-# also check that the module agrees with the .NET element case by case.
+# also check that the module agrees with the .NET element case by case. A
+# case where the specification gives another answer than the .NET element
+# holds that answer as ruleIsCrawler, with the reason as rule.
 
 ###############################################################################
 
@@ -137,7 +139,11 @@ my $ismobile = (split(/,/, $plain->{'x-all'}))[1];
 foreach my $case (@$corpus) {
 	my $name = $case->{name};
 	my $got = request($desktopChrome, $case->{headers});
-	if ($case->{isCrawler}) {
+	# Where the specification gives another answer than the .NET element,
+	# the case says so, and the module follows the specification.
+	my $expected = exists $case->{ruleIsCrawler} ?
+		$case->{ruleIsCrawler} : $case->{isCrawler};
+	if ($expected) {
 		is($got->{'x-ua'}, $signed, "$name: 51D_match_ua gives $signed");
 		is($got->{'x-uach'}, $signed,
 			"$name: 51D_match_ua_client_hints gives $signed");

@@ -336,7 +336,47 @@
     },
     "directory": "answers",
     "agentSignature": "Invalid",
+    "isCrawler": true,
+    "ruleIsCrawler": false,
+    "rule": "A Signature-Input member's value is an Inner List (RFC 9421 section 4.1, draft-ietf-webbotauth-httpsig-protocol-01 section 5.2), so a member that is not one does not count"
+  },
+  {
+    "name": "member-is-boolean-item",
+    "description": "The Signature-Input member is the boolean item ?1 with the tag, not an inner list",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=?1;tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true,
+    "ruleIsCrawler": false,
+    "rule": "A Signature-Input member's value is an Inner List (RFC 9421 section 4.1, draft-ietf-webbotauth-httpsig-protocol-01 section 5.2), so a member that is not one does not count"
+  },
+  {
+    "name": "inner-list-tagged",
+    "description": "The Signature-Input member is an inner list with the tag",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
     "isCrawler": true
+  },
+  {
+    "name": "inner-list-untagged",
+    "description": "The Signature-Input member is an inner list without the tag",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
   },
   {
     "name": "signature-not-bytes",
