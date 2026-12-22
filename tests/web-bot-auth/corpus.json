@@ -390,7 +390,35 @@
     },
     "directory": "answers",
     "agentSignature": "Invalid",
+    "isCrawler": true,
+    "ruleIsCrawler": false,
+    "rule": "A Signature member's value is a Byte Sequence (RFC 9421 section 4.2), so a member that is not one is not a signature for that label"
+  },
+  {
+    "name": "signature-is-byte-sequence",
+    "description": "The Signature member is a Byte Sequence",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
     "isCrawler": true
+  },
+  {
+    "name": "signature-is-token",
+    "description": "The Signature member is the Token abc, not a Byte Sequence",
+    "headers": {
+      "Signature": "sig1=abc",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true,
+    "ruleIsCrawler": false,
+    "rule": "A Signature member's value is a Byte Sequence (RFC 9421 section 4.2), so a member that is not one is not a signature for that label"
   },
   {
     "name": "spaces",
