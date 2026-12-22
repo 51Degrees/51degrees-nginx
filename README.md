@@ -237,6 +237,20 @@ e.g.
 51D_match_all x-metrics Drift,Difference,Method,MatchedNodes,DeviceId,UserAgents
 ```
 
+## Web Bot Auth
+A request that carries a Web Bot Auth signature reads `IsCrawler` as `True` in every Device Detection match directive, whatever its `User-Agent` says. An automated agent that signs its requests under the IETF Web Bot Auth protocol says that it is an agent, and an agent that browses with an ordinary browser's `User-Agent` is not found from that header alone.
+
+A request carries a Web Bot Auth signature when it has both a `Signature` and a `Signature-Input` header, and a `Signature-Input` member with the parameter `tag="web-bot-auth"` has a label that is also a `Signature` member, as [section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01#section-5.2) says. Both headers are read as RFC 8941 structured field dictionaries, and a header sent on more than one line is read as one value. The module does not verify the signature and makes no network call, so a signature that would not check out counts as well. These leave `IsCrawler` as device detection gave it:
+- a header that cannot be read,
+- one of the two headers without the other,
+- signatures with another tag or none,
+- a `Signature-Agent` header alone.
+
+Only the request's own headers are read, never query arguments. The data file must have the `IsCrawler` property. The free Lite data file does not, so with it `IsCrawler` reads `NoMatch` whether or not the request is signed.
+```
+51D_match_all x-crawler IsCrawler;
+```
+
 ## Output format
 The value of the header is set to a comma separated list of values (comma delimited is the default behavior, but the delimiter can be set explicitly with `51D_value_separator`), these are in the same order the properties are listed in the config file. So setting a header with the line:
 ```
