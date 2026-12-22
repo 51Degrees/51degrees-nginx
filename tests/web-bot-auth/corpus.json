@@ -388,5 +388,68 @@
     "directory": "answers",
     "agentSignature": "Verified",
     "isCrawler": true
+  },
+  {
+    "name": "signature-on-two-lines",
+    "description": "Signature on two field lines, the second holding the tagged label",
+    "headers": {
+      "Signature": [
+        "sig0=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+        "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:"
+      ],
+      "Signature-Input": "sig0=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "ten-members-last-tagged",
+    "description": "Ten members in each header, only the last tagged",
+    "headers": {
+      "Signature": "sig2=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig3=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig4=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig5=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig6=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig7=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig8=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig9=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig10=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig2=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig3=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig4=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig5=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig6=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig7=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig8=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig9=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig10=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "ten-members-none-tagged",
+    "description": "Ten members in each header, none tagged",
+    "headers": {
+      "Signature": "sig2=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig3=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig4=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig5=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig6=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig7=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig8=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig9=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig10=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig2=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig3=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig4=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig5=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig6=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig7=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig8=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig9=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig10=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "lowercase-header-names",
+    "description": "The three header names in lower case",
+    "headers": {
+      "signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "signature-input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "signature-agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "tabs-around-values",
+    "description": "A tab before and after each header value",
+    "headers": {
+      "Signature": "\tsig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:\t",
+      "Signature-Input": "\tsig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"\t",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
   }
 ]

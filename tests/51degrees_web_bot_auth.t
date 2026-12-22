@@ -47,8 +47,8 @@ my $corpus = do {
 	decode_json(<$fh>);
 };
 
-# Five checks for each case, and five more.
-my $n = 5 * scalar(@$corpus) + 5;
+# Five checks for each case, and six more.
+my $n = 5 * scalar(@$corpus) + 6;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n)
 	->write_file_expand('nginx.conf', <<'EOF');
@@ -175,6 +175,22 @@ request($desktopChrome, $verified->{headers});
 my $after = request($desktopChrome, {});
 is($after->{'x-ua'}, $plain->{'x-ua'},
 	'a request after a signed one reads IsCrawler as device detection gives it');
+
+# The signature is the request's, so it counts in a match of a User-Agent
+# from a variable even where that User-Agent is not the header's.
+my $iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 7_1 like Mac OS X) AppleWebKit/537.51.2 (KHTML, like Gecko) Version/7.0 Mobile/11D167 Safari/9537.53';
+my $otherUa = http(<<EOF);
+HEAD /wba?ua=@{[escape($iphone)]} HTTP/1.1
+Host: localhost
+Connection: close
+User-Agent: $desktopChrome
+Signature: $verified->{headers}->{'Signature'}
+Signature-Input: $verified->{headers}->{'Signature-Input'}
+
+EOF
+my ($otherVar) = $otherUa =~ /^x-var: ([^\r\n]*)\r?$/mi;
+is($otherVar, $signed,
+	"a signed request matched on another User-Agent from a variable gives $signed");
 
 # Only the request's own headers are read, so a signature given as query
 # arguments does not count.
