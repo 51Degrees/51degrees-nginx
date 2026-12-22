@@ -246,7 +246,7 @@ A request carries a Web Bot Auth signature when it has both a `Signature` and a 
 - signatures with another tag or none,
 - a `Signature-Agent` header alone.
 
-Only the request's own headers are read, never query arguments. The data file must have the `IsCrawler` property. The free Lite data file does not, so with it `IsCrawler` reads `NoMatch` whether or not the request is signed.
+Only the request's own headers are read, never query arguments. The free Lite data file has no `IsCrawler` property, so with it `IsCrawler` reads `NoMatch` for a request that is not signed, and `True` for one that is.
 ```
 51D_match_all x-crawler IsCrawler;
 ```

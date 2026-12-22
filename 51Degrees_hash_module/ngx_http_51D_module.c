@@ -2376,7 +2376,15 @@ void ngx_http_51D_get_value(
 			}
 		}
 		else {
+			// A request with a Web Bot Auth signature has IsCrawler even
+			// where the data file has no such property, as the Lite file
+			// has not, at the index the C library gives for it.
 			int requiredPropertyIndex =
+				StringCompare(
+					requiredPropertyName,
+					FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY) == 0 ?
+				fiftyoneDegreesWebBotAuthGetRequiredPropertyIndex(
+					&results->b) :
 				PropertiesGetRequiredPropertyIndexFromName(
 					dataSet->b.b.available, requiredPropertyName);
 
