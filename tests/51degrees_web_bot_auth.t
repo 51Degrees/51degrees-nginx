@@ -33,12 +33,12 @@ use Test::Nginx;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-# The free Lite data file has no IsCrawler property. Device detection gives
-# NoMatch for it there, and a signature cannot set a property the data file
-# does not have, so it stays NoMatch. With any other data file a desktop
-# browser reads False, and a signature that counts makes it True.
+# The free Lite data file has no IsCrawler property, so device detection
+# gives NoMatch for it there, and False for a desktop browser with any other
+# data file. A signature that counts makes it True with either, as the .NET
+# Agent Signature Element does.
 my $t_lite = scalar(@ARGV) == 0 || index($ARGV[0], "51Degrees-Lite") != -1;
-my $signed = $t_lite ? 'NoMatch' : 'True';
+my $signed = 'True';
 
 my $corpus = do {
 	open(my $fh, '<:raw', 'web-bot-auth/corpus.json')
