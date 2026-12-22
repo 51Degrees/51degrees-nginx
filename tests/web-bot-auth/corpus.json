@@ -1,0 +1,392 @@
+[
+  {
+    "name": "outcome-invalid",
+    "description": "Expired 10 seconds after it was made, so .NET gives Invalid",
+    "headers": {
+      "Signature": "sig1=:8D3Q9UrMv1XFcpTYyxZ9vrqr8V0qjSDjbxKw7vnBeVEv464jpBgiRc1ZpNZ7qAYA8KseIxGgHlMxWGlZifusBg==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=1735689610;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "outcome-unverified",
+    "description": "The key directory answers 500, so .NET gives Unverified",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "error",
+    "agentSignature": "Unverified",
+    "isCrawler": true
+  },
+  {
+    "name": "outcome-timeout",
+    "description": "The key directory does not answer in time, so .NET gives Timeout",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "held",
+    "agentSignature": "Timeout",
+    "isCrawler": true
+  },
+  {
+    "name": "outcome-verified",
+    "description": "The key directory holds the key, so .NET gives Verified",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "absent",
+    "description": "No signature headers",
+    "headers": {},
+    "directory": "answers",
+    "agentSignature": "Absent",
+    "isCrawler": false
+  },
+  {
+    "name": "signature-alone",
+    "description": "Signature without Signature-Input",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "signature-input-alone",
+    "description": "Signature-Input without Signature",
+    "headers": {
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "signature-agent-alone",
+    "description": "Signature-Agent alone",
+    "headers": {
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Absent",
+    "isCrawler": false
+  },
+  {
+    "name": "another-tag",
+    "description": "Tagged other",
+    "headers": {
+      "Signature": "sig1=:DZeRUTAsGm74Fb6oPDTzWCSlgoLowHd4cA8IouT+Zzmic+yFOTGvFucu8nuv9o60TOgTHZ77PagnBfgSXnHABQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"other\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "no-tag",
+    "description": "No tag parameter",
+    "headers": {
+      "Signature": "sig1=:RE8gFuxM4pd3Z1nzrQcRclmQtpgE2te8oDS7VggSBmDgmgEsKTxoHZf3EjiAy58sMfZtjABCP44cwdcSNbxkCw==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "unreadable-signature-input",
+    "description": "Signature-Input ends in an unreadable member",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\",(",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "unreadable-signature",
+    "description": "Signature ends in an unreadable member",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:,(",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "tagged-label-not-in-signature",
+    "description": "The tagged label is sig1, and Signature has only sig2",
+    "headers": {
+      "Signature": "sig2=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "tag-differs-in-case",
+    "description": "Tagged Web-Bot-Auth, which is not web-bot-auth",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"Web-Bot-Auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "tag-on-inner-item",
+    "description": "The tag is a parameter of a component, not of the signature",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\";tag=\"web-bot-auth\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "tag-repeated-last-other",
+    "description": "The tag is given twice, last as other, and the last one counts",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\";tag=\"other\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "label-repeated-last-untagged",
+    "description": "Signature-Input has sig1 twice, the last untagged, and the last one counts",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "uppercase-label",
+    "description": "A label with a capital letter cannot be read as a key",
+    "headers": {
+      "Signature": "Sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "Sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "trailing-comma",
+    "description": "Signature-Input ends in a comma",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\",",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "bad-base64",
+    "description": "The signature bytes hold a character outside base64",
+    "headers": {
+      "Signature": "sig1=:MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==!:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "empty-signature",
+    "description": "Signature is empty, an empty dictionary",
+    "headers": {
+      "Signature": "",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "empty-signature-input",
+    "description": "Signature-Input is empty, an empty dictionary",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
+    "name": "unreadable-signature-agent",
+    "description": "Signature-Agent cannot be read, which does not matter",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "("
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "no-signature-agent",
+    "description": "No Signature-Agent header, which does not matter",
+    "headers": {
+      "Signature": "sig1=:ya9WeBR7pavAKuU5kDxgVa6ttlIf2+Vcx3hkWDdBxAZHRGl2+NGWGIV09QJKasWsm7Xyka7pQen8KRavWVO5Aw==:",
+      "Signature-Input": "sig1=(\"@authority\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\""
+    },
+    "directory": "answers",
+    "agentSignature": "Unverified",
+    "isCrawler": true
+  },
+  {
+    "name": "tag-as-token",
+    "description": "The tag is written as a token, not a string",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=web-bot-auth",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "second-signature-tagged",
+    "description": "Two signatures, the second tagged web-bot-auth",
+    "headers": {
+      "Signature": "sig0=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig0=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "tag-repeated-last-web-bot-auth",
+    "description": "The tag is given twice, last as web-bot-auth",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"other\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "label-repeated-last-tagged",
+    "description": "Signature-Input has sig1 twice, the last tagged",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\", sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "member-is-item",
+    "description": "The Signature-Input member is a bare item with the tag, not an inner list",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1;tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "signature-not-bytes",
+    "description": "The Signature member is a boolean, not a byte sequence",
+    "headers": {
+      "Signature": "sig1=?1",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "spaces",
+    "description": "Spaces before and after each header and after each comma",
+    "headers": {
+      "Signature": "  sig0=:AAAA:,   sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:  ",
+      "Signature-Input": "  sig0=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\",\tsig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"  ",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "base64-without-padding",
+    "description": "The signature bytes without their = padding",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ:",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  },
+  {
+    "name": "signature-input-on-two-lines",
+    "description": "Signature-Input on two field lines, the second tagged",
+    "headers": {
+      "Signature": "sig0=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:, sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": [
+        "sig0=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\"",
+        "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\""
+      ],
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Verified",
+    "isCrawler": true
+  }
+]
