@@ -511,6 +511,45 @@
     "isCrawler": false
   },
   {
+    "name": "signature-empty-byte-sequence",
+    "description": "The Signature member is the empty Byte Sequence ::",
+    "headers": {
+      "Signature": "sig1=::",
+      "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "empty-inner-list-tagged",
+    "description": "The Signature-Input member is an empty Inner List with the tag",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=();tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": true
+  },
+  {
+    "name": "signature-input-first-line-empty",
+    "description": "Signature-Input on two field lines, the first empty",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": [
+        "",
+        "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\""
+      ],
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Invalid",
+    "isCrawler": false
+  },
+  {
     "name": "lowercase-header-names",
     "description": "The three header names in lower case",
     "headers": {
