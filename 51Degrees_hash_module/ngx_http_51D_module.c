@@ -2027,9 +2027,9 @@ static void get_header_lines(
  * Auth signature, being a Signature and a Signature-Input header with a
  * signature tagged web-bot-auth, as section 5.2 of
  * draft-ietf-webbotauth-httpsig-protocol-01 has it. An agent that signs its
- * request says it is one, whatever its User-Agent says, and whether or not
- * the signature checks out, so the signature is not verified and nothing is
- * fetched. Other requests keep the value device detection gave.
+ * request says it is one, whatever its User-Agent says. The check reads the
+ * headers and does not verify the signature. Other requests keep the value
+ * device detection gave.
  * @param fdmcf module main config.
  * @param r the HTTP request.
  * @param results the results of the match just made for the request.

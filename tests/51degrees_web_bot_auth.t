@@ -9,9 +9,8 @@
 # Inner List with the parameter tag="web-bot-auth", written as a String, has
 # a label that is also a Signature member whose value is a Byte Sequence.
 # That follows section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01 and
-# sections 2.3, 4.1, and 4.2 of RFC 9421. The module does
-# not verify the signature and makes no network call, so whether the
-# signature checks out does not matter.
+# sections 2.3, 4.1, and 4.2 of RFC 9421. The check reads the headers and
+# does not verify the signature.
 #
 # The cases are in web-bot-auth/corpus.json. Each case gives the headers a
 # request sends and whether the Agent Signature Element of the .NET
