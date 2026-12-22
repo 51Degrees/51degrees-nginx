@@ -5,9 +5,11 @@
 # device detection gave it.
 #
 # A request carries a Web Bot Auth signature when it has both a Signature
-# and a Signature-Input header, and a Signature-Input member tagged
-# "web-bot-auth" has a label that is also a Signature member. That follows
-# section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01. The module does
+# and a Signature-Input header, and a Signature-Input member that is an
+# Inner List with the parameter tag="web-bot-auth", written as a String, has
+# a label that is also a Signature member whose value is a Byte Sequence.
+# That follows section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01 and
+# sections 2.3, 4.1, and 4.2 of RFC 9421. The module does
 # not verify the signature and makes no network call, so whether the
 # signature checks out does not matter.
 #
