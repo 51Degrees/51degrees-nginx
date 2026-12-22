@@ -1924,9 +1924,29 @@ add_override_evidence_from_cookie_and_query(
 }
 
 /**
+ * Get a header line's value without the spaces and tabs around it, which
+ * RFC 9110 section 5.5 says are not part of a field value. NGINX removes
+ * the spaces but keeps a tab.
+ * @param line the header line's value.
+ * @param trimmed the value without the spaces and tabs around it.
+ */
+static void trim_header_value(ngx_str_t *line, ngx_str_t *trimmed) {
+	u_char *start = line->data, *end = line->data + line->len;
+	while (start < end && (*start == ' ' || *start == '\t')) {
+		start++;
+	}
+	while (end > start && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+		end--;
+	}
+	trimmed->data = start;
+	trimmed->len = (size_t)(end - start);
+}
+
+/**
  * Get the value of a request header. A header sent on more than one line is
  * one value, its lines joined with a comma and a space in the order they
- * came, as RFC 9110 section 5.3 says.
+ * came, as RFC 9110 section 5.3 says. Each line is taken without the spaces
+ * and tabs around it.
  * @param r the HTTP request.
  * @param name the header name, matched without regard to case.
  * @param value the value, terminated, from the request pool. Its data is
@@ -1942,6 +1962,7 @@ static void get_header_lines(
 	size_t nameLength = ngx_strlen(name);
 	size_t length = 0;
 	ngx_uint_t lines = 0, i;
+	ngx_str_t line;
 	u_char *p;
 
 	value->data = NULL;
@@ -1959,7 +1980,8 @@ static void get_header_lines(
 		}
 		if (h[i].key.len == nameLength &&
 			ngx_strncasecmp(h[i].key.data, (u_char *)name, nameLength) == 0) {
-			length += h[i].value.len + (lines > 0 ? 2 : 0);
+			trim_header_value(&h[i].value, &line);
+			length += line.len + (lines > 0 ? 2 : 0);
 			lines++;
 		}
 	}
@@ -1991,7 +2013,8 @@ static void get_header_lines(
 				*p++ = ',';
 				*p++ = ' ';
 			}
-			p = ngx_cpymem(p, h[i].value.data, h[i].value.len);
+			trim_header_value(&h[i].value, &line);
+			p = ngx_cpymem(p, line.data, line.len);
 			lines++;
 		}
 	}
