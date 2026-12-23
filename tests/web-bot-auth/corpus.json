@@ -408,7 +408,7 @@
   },
   {
     "name": "signature-is-other-byte-sequence",
-    "description": "The Signature member is the Byte Sequence :AAAA:, which does not check out",
+    "description": "The Signature member is the Byte Sequence :AAAA:",
     "headers": {
       "Signature": "sig1=:AAAA:",
       "Signature-Input": "sig1=(\"@authority\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
