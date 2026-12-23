@@ -550,6 +550,18 @@
     "isCrawler": false
   },
   {
+    "name": "repeated-component-identifier",
+    "description": "Signature-Input names @method twice, with the tag",
+    "headers": {
+      "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
+      "Signature-Input": "sig1=(\"@method\" \"@method\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "directory": "answers",
+    "agentSignature": "Unverified",
+    "isCrawler": true
+  },
+  {
     "name": "lowercase-header-names",
     "description": "The three header names in lower case",
     "headers": {
