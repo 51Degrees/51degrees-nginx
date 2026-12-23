@@ -28,6 +28,7 @@
 #include <ngx_string.h>
 #include <inttypes.h>
 #include "src/hash/hash.h"
+#include "src/webbotauth.h"
 #undef MAP_TYPE
 #include "src/hash/fiftyone.h"
 
@@ -257,6 +258,9 @@ enum ngx_http_51D_multi_mode_masks {
 
 static const char * const NGX_HTTP_51D_HEADER_PREFIX_CLIENT_HINT = "Sec-CH-UA-";
 static const char * const NGX_HTTP_51D_HEADER_USER_AGENT = "User-Agent";
+static const char * const NGX_HTTP_51D_HEADER_SIGNATURE = "Signature";
+static const char * const NGX_HTTP_51D_HEADER_SIGNATURE_INPUT =
+	"Signature-Input";
 
 /**
  * Structure containing details of a specific header to be set as per the
@@ -1489,8 +1493,11 @@ ngx_http_51D_init_process(ngx_cycle_t *cycle)
 	}
 	fdmcf = ngx_http_cycle_get_module_main_conf(cycle, ngx_http_51D_module);
 	DataSetHash *dataSet = (DataSetHash *)DataSetGet(fdmcf->resourceManager);
+	// One override value more than the data file's overridable properties,
+	// for IsCrawler where a request carries a Web Bot Auth signature.
 	ngx_uint_t overridesCount =
-		dataSet->b.b.overridable != NULL ? dataSet->b.b.overridable->count : 0;
+		(dataSet->b.b.overridable != NULL ?
+			dataSet->b.b.overridable->count : 0) + 1;
 	
 	// There can only be one result per unique header, so the max number of results
 	// is the number of unique headers.
@@ -1916,6 +1923,157 @@ add_override_evidence_from_cookie_and_query(
 	}
 }
 
+/**
+ * Get a header line's value without the spaces and tabs around it, which
+ * RFC 9110 section 5.5 says are not part of a field value. NGINX removes
+ * the spaces but keeps a tab.
+ * @param line the header line's value.
+ * @param trimmed the value without the spaces and tabs around it.
+ */
+static void trim_header_value(ngx_str_t *line, ngx_str_t *trimmed) {
+	u_char *start = line->data, *end = line->data + line->len;
+	while (start < end && (*start == ' ' || *start == '\t')) {
+		start++;
+	}
+	while (end > start && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+		end--;
+	}
+	trimmed->data = start;
+	trimmed->len = (size_t)(end - start);
+}
+
+/**
+ * Get the value of a request header. A header sent on more than one line is
+ * one value, its lines joined with a comma and a space in the order they
+ * came, as RFC 9110 section 5.3 says. Each line is taken without the spaces
+ * and tabs around it.
+ * @param r the HTTP request.
+ * @param name the header name, matched without regard to case.
+ * @param value the value, terminated, from the request pool. Its data is
+ * NULL where the request has no such header, or where memory could not be
+ * allocated, which is logged.
+ */
+static void get_header_lines(
+	ngx_http_request_t *r,
+	const char *name,
+	ngx_str_t *value) {
+	ngx_list_part_t *part = &r->headers_in.headers.part;
+	ngx_table_elt_t *h = part->elts;
+	size_t nameLength = ngx_strlen(name);
+	size_t length = 0;
+	ngx_uint_t lines = 0, i;
+	ngx_str_t line;
+	u_char *p;
+
+	value->data = NULL;
+	value->len = 0;
+
+	// Measure the lines, then copy them.
+	for (i = 0; /* void */ ; i++) {
+		if (i >= part->nelts) {
+			if (part->next == NULL) {
+				break;
+			}
+			part = part->next;
+			h = part->elts;
+			i = 0;
+		}
+		if (h[i].key.len == nameLength &&
+			ngx_strncasecmp(h[i].key.data, (u_char *)name, nameLength) == 0) {
+			trim_header_value(&h[i].value, &line);
+			length += line.len + (lines > 0 ? 2 : 0);
+			lines++;
+		}
+	}
+	if (lines == 0) {
+		return;
+	}
+
+	value->data = (u_char *)ngx_pnalloc(r->pool, length + 1);
+	if (value->data == NULL) {
+		report_insufficient_memory_status(r->connection->log);
+		return;
+	}
+	p = value->data;
+	lines = 0;
+	part = &r->headers_in.headers.part;
+	h = part->elts;
+	for (i = 0; /* void */ ; i++) {
+		if (i >= part->nelts) {
+			if (part->next == NULL) {
+				break;
+			}
+			part = part->next;
+			h = part->elts;
+			i = 0;
+		}
+		if (h[i].key.len == nameLength &&
+			ngx_strncasecmp(h[i].key.data, (u_char *)name, nameLength) == 0) {
+			if (lines > 0) {
+				*p++ = ',';
+				*p++ = ' ';
+			}
+			trim_header_value(&h[i].value, &line);
+			p = ngx_cpymem(p, line.data, line.len);
+			lines++;
+		}
+	}
+	*p = '\0';
+	value->len = length;
+}
+
+/**
+ * Set IsCrawler to True in the results where the request carries a Web Bot
+ * Auth signature, being a Signature and a Signature-Input header with a
+ * signature tagged web-bot-auth, as section 5.2 of
+ * draft-ietf-webbotauth-httpsig-protocol-01 has it. An agent that signs its
+ * request says it is one, whatever its User-Agent says. The check reads the
+ * headers and does not verify the signature. Other requests keep the value
+ * device detection gave.
+ * @param fdmcf module main config.
+ * @param r the HTTP request.
+ * @param results the results of the match just made for the request.
+ */
+static void set_is_crawler_from_signature(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r,
+	ResultsHash *results) {
+	ngx_str_t signature, signatureInput;
+
+	// Nearly every request has neither header, so look for them before
+	// anything is copied.
+	if (search_headers_in(
+			r,
+			(u_char *)NGX_HTTP_51D_HEADER_SIGNATURE,
+			ngx_strlen(NGX_HTTP_51D_HEADER_SIGNATURE)) == NULL ||
+		search_headers_in(
+			r,
+			(u_char *)NGX_HTTP_51D_HEADER_SIGNATURE_INPUT,
+			ngx_strlen(NGX_HTTP_51D_HEADER_SIGNATURE_INPUT)) == NULL) {
+		return;
+	}
+	get_header_lines(r, NGX_HTTP_51D_HEADER_SIGNATURE, &signature);
+	get_header_lines(r, NGX_HTTP_51D_HEADER_SIGNATURE_INPUT, &signatureInput);
+	if (signature.data == NULL || signatureInput.data == NULL) {
+		return;
+	}
+
+	EXCEPTION_CREATE
+	fiftyoneDegreesWebBotAuthSetIsCrawlerFromHeaders(
+		&results->b,
+		(const char *)signature.data,
+		signature.len,
+		(const char *)signatureInput.data,
+		signatureInput.len,
+		exception);
+	if (EXCEPTION_FAILED) {
+		report_status(
+			r->connection->log,
+			exception->status,
+			(const char *)fdmcf->dataFile.data);
+	}
+}
+
 static int is_header_allowed_for_UA_UACH_mode(const char * const headerName) {
 	// strip '\0' at the end
 	static const size_t client_hint_prefix_length = sizeof(NGX_HTTP_51D_HEADER_PREFIX_CLIENT_HINT) - 1;
@@ -2070,6 +2228,7 @@ static ngx_uint_t ngx_http_51D_get_match(
 				exception->status,
 				(const char *)fdmcf->dataFile.data);
 		}
+		set_is_crawler_from_signature(fdmcf, r, results);
 	}
 	else if (multi & ngx_http_51D_multi_mode_mask_non_ua_only)
 	{
@@ -2091,6 +2250,7 @@ static ngx_uint_t ngx_http_51D_get_match(
 					exception->status,
 					(const char *)fdmcf->dataFile.data);
 			}
+			set_is_crawler_from_signature(fdmcf, r, results);
 		}
 		else {
 			return NGX_ERROR;
@@ -2216,7 +2376,15 @@ void ngx_http_51D_get_value(
 			}
 		}
 		else {
+			// A request with a Web Bot Auth signature has IsCrawler even
+			// where the data file has no such property, as the Lite file
+			// has not, at the index the C library gives for it.
 			int requiredPropertyIndex =
+				StringCompare(
+					requiredPropertyName,
+					FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY) == 0 ?
+				fiftyoneDegreesWebBotAuthGetRequiredPropertyIndex(
+					&results->b) :
 				PropertiesGetRequiredPropertyIndexFromName(
 					dataSet->b.b.available, requiredPropertyName);
 
