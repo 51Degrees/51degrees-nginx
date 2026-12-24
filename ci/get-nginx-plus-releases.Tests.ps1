@@ -303,3 +303,23 @@ Describe 'update-packages.ps1' {
         $options.Name | Should -Contain 'ubuntu-latest_Nginx1.41.10'
     }
 }
+
+Describe 'options.json' {
+    BeforeAll {
+        $script:Pls = @(Get-Content -Raw (Join-Path $PSScriptRoot 'options.json') | ConvertFrom-Json |
+            Where-Object { "$($_.NginxPlusVersion)" -match '^\d+\.\d+\.\d+$' })
+    }
+
+    It 'names one LTS release and one CR, the tracks update-packages.ps1 writes' {
+        @($script:Pls | Where-Object { $_.NginxPlusVersion -match '^\d+\.0\.' }).Count | Should -BeGreaterThan 0
+        @($script:Pls | Where-Object { $_.NginxPlusVersion -notmatch '^\d+\.0\.' }).Count | Should -Be 1
+    }
+
+    It 'packages each PLS release and tests it with the full suite' {
+        foreach ($entry in $script:Pls) {
+            $entry.FullTests | Should -BeTrue -Because $entry.Name
+            $entry.PackageRequirement | Should -BeTrue -Because $entry.Name
+            $entry.Image | Should -Be 'ubuntu-24.04' -Because $entry.Name
+        }
+    }
+}
