@@ -3,7 +3,9 @@ param(
     [string]$NginxVersion = "1.21.3",
     [string]$BuildMethod = "dynamic",
     [bool]$FullTests = $False,
-    [bool]$MemCheck = $False
+    [bool]$MemCheck = $False,
+    # The NGINX Plus release the full test suite runs against.
+    [string]$NginxPlusVersion
 )
 $ErrorActionPreference = "Stop"
 
@@ -52,6 +54,15 @@ try {
             Write-Host "The reload waits up to 30 seconds in $($patched -join ', ')"
         } else {
             Write-Host "::warning::No reload wait was found in NGINX's tests, so none is changed"
+        }
+
+        # NGINX Plus 37.0.x fails seven of control_api.t's subtests, about the
+        # control API's connection limit and request target parsing, which
+        # NGINX Plus 37.3.x passes. They are marked expected to fail on
+        # 37.0.x, and print a line if they pass.
+        $marked = @(& $PSScriptRoot/mark-control-api-todos.ps1 -Path tests/nginx-tests/control_api.t -NginxPlusVersion $NginxPlusVersion)
+        if ($marked.Count -gt 0) {
+            Write-Host "control_api.t subtests marked expected to fail on NGINX Plus $($NginxPlusVersion): $($marked -join ', ')"
         }
 
         # If full tests are requested, then run the full test suite (NGINX core tests, with the module enabled)

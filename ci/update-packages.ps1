@@ -4,30 +4,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-Write-Host "Fetching releases document..."
-$req = Invoke-WebRequest "https://raw.githubusercontent.com/nginx/documentation/refs/heads/main/content/nginx/releases.md"
+Write-Host "Fetching the NGINX Plus releases page..."
+$req = Invoke-WebRequest "https://docs.nginx.com/nginx/releases/"
 
-Write-Host "Parsing the table of supported releases..."
-$tableStart = $req.Content.IndexOf("| NGINX Plus Release |")
-$tableEnd = $req.Content.IndexOf("`n`n", $tableStart)
-$supportedReleases = ([regex]'(?m)^\| \[R(\d+)\]').Matches($req.Content.Substring($tableStart, $tableEnd-$tableStart)) | ForEach-Object { $_.Groups[1].Value }
-Write-Host "Supported NGINX Plus releases: $supportedReleases"
-
-if (!$supportedReleases) {
-    Write-Error "Failed to parse the list of supported releases"
-}
-
-Write-Host "Searching for corresponding Open Source versions of each release..."
-$releaseRegex = [regex]'(?mx)                          # enable multiline mode and allow comments/spaces
-    ^\#+\sNGINX\sPlus\sRelease\s(\d+)\s\(R\d+\) .* \n # \s is required to match non-breaking spaces that the document uses
-    .* \n                                              # discard release date since we know supported versions from the table
-    _?Based\son\sNGINX\sOpen\sSource\s([0-9.]+)
-'
-$openSourceOf = @{}
-$releaseRegex.Matches($req.Content) | ForEach-Object { $openSourceOf[$_.Groups[1].Value] = $_.Groups[2].Value }
-if (!$openSourceOf.Count) {
-    Write-Error "Failed to parse the list of releases"
-}
+Write-Host "Parsing the supported releases..."
+$releases = @(& $PSScriptRoot/get-nginx-plus-releases.ps1 -Html $req.Content)
+$releases | ForEach-Object { Write-Host "NGINX Plus $($_.NginxPlusVersion) ($($_.Track)) is based on NGINX $($_.NginxVersion)" }
 
 # The performance configurations measure the newest open source NGINX that
 # nginx.org supports. If nginx.org cannot be read, they keep the version they
@@ -51,34 +33,49 @@ try {
 }
 
 # NGINX publishes NGINX Plus R36 and earlier for Ubuntu 24.04 but not for
-# Ubuntu 26.04, which ubuntu-latest now is, so the configuration that installs
-# NGINX Plus for the full test suite runs on 24.04. It keeps its name. The
-# performance configurations run there too, the platform their graphs have
-# been measured on.
+# Ubuntu 26.04, which ubuntu-latest now is, so the configurations that install
+# NGINX Plus for the full test suite run on 24.04. A module built there also
+# loads where every supported NGINX Plus release runs. The performance
+# configurations run there too, the platform their graphs have been measured
+# on.
 $NginxPlusImage = 'ubuntu-24.04'
 
 Write-Host "Building options array..."
 [Collections.ArrayList]$options = @()
-foreach ($release in $supportedReleases) {
+# The releases come R releases first, newest first, then the PLS releases.
+# The first is the latest, whose configuration is named after the image alone
+# and which the memory check, IP intelligence and performance configurations
+# go with. That is R36 while it is supported, and the newest LTS release once
+# no R release is. Each PLS release, the newest LTS patch release of each and
+# the newest Continuous Release, is tested against NGINX Plus itself with the
+# full NGINX test suite, as is the latest. The other configurations are named
+# after their open source NGINX version, and after their NGINX Plus version
+# too when another configuration has that name.
+foreach ($release in $releases) {
     $isLatest = $options.Count -lt 1
+    $isPls = $release.Track -ne 'R'
     foreach ($image in $Images) {
+        $name = "$($image)_Nginx$($release.NginxVersion)"
+        if ($options | Where-Object { $_.Name -eq $name }) {
+            $name = "$($name)_Plus$($release.NginxPlusVersion)"
+        }
         [void]$options.Add([ordered]@{
-            Image = $isLatest ? $NginxPlusImage : $image
+            Image = $isLatest -or $isPls ? $NginxPlusImage : $image
             # The latest version's configuration is named after the image
             # alone, with no NGINX version, as its package always has been.
-            Name = $isLatest ? $image : "$($image)_Nginx$($openSourceOf[$release])"
-            NginxVersion = $openSourceOf[$release]
-            NginxPlusVersion = $release
+            Name = $isLatest ? $image : $name
+            NginxVersion = $release.NginxVersion
+            NginxPlusVersion = $release.NginxPlusVersion
             RunPerformance = $False
-            FullTests = $IsLatest # Only run the full NGINX test suite if this is the latest NGINX Plus version
+            FullTests = $isLatest -or $isPls
             PackageRequirement = $True
         })
         if ($isLatest) {
             # Add memory check configurations if this is the latest NGINX Plus version
             [void]$options.Add([ordered]@{
                 Image = $image
-                Name = "$($image)_Nginx$($openSourceOf[$release])_MemCheck"
-                NginxVersion = $openSourceOf[$release]
+                Name = "$($image)_Nginx$($release.NginxVersion)_MemCheck"
+                NginxVersion = $release.NginxVersion
                 MemCheck = $True
             })
             # This configuration's package keeps its name, and is built for
@@ -86,7 +83,7 @@ foreach ($release in $supportedReleases) {
             [void]$options.Add([ordered]@{
                 Image = $NginxPlusImage
                 Name = "$($image)_IPI"
-                NginxVersion = $openSourceOf[$release]
+                NginxVersion = $release.NginxVersion
                 RunPerformance = $False
                 PackageRequirement = $True
             })
@@ -110,8 +107,8 @@ foreach ($release in $supportedReleases) {
             }
             [void]$options.Add([ordered]@{
                 Image = $image
-                Name = "$($image)_Nginx$($openSourceOf[$release])_MemCheck_Static"
-                NginxVersion = $openSourceOf[$release]
+                Name = "$($image)_Nginx$($release.NginxVersion)_MemCheck_Static"
+                NginxVersion = $release.NginxVersion
                 BuildMethod = "static"
                 MemCheck = $True
             })
