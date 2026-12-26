@@ -131,10 +131,14 @@ Describe 'mark-control-api-todos.ps1' {
             Should -Throw '*There is no*none.t*'
     }
 
-    It 'is given the NGINX Plus version by run-unit-tests.ps1 before the full suite runs' {
+    It 'is given the NGINX Plus version by run-unit-tests.ps1 before the full suite runs on NGINX Plus' {
         $text = Get-Content -Raw (Join-Path $PSScriptRoot 'run-unit-tests.ps1')
         $text | Should -Match '\[string\]\$NginxPlusVersion'
         $text | Should -Match 'mark-control-api-todos\.ps1 -Path tests/nginx-tests/control_api\.t -NginxPlusVersion \$NginxPlusVersion'
-        $text.IndexOf('mark-control-api-todos.ps1') | Should -BeLessThan $text.IndexOf('make test-full')
+        # The commit of NGINX Plus is checked out before, as that puts back
+        # every file of the suite.
+        $mark = $text.IndexOf('mark-control-api-todos.ps1')
+        $mark | Should -BeGreaterThan $text.IndexOf('git -C tests/nginx-tests reset --hard $plusCommit')
+        $mark | Should -BeLessThan $text.IndexOf('prove --formatter')
     }
 }

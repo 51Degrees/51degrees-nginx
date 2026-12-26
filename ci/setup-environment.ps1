@@ -12,11 +12,11 @@ $PSNativeCommandUseErrorActionPreference = $true
 $RepoPath = [IO.Path]::Combine($pwd, $RepoName)
 $TestsPath = [IO.Path]::Combine($RepoPath, "tests")
 
-# Get the version of nginx-tests to use, by NGINX Plus release where one has
-# a commit of its own, and otherwise by NGINX version. Where new tests have
-# been introduced, previous versions of NGINX do not always pass them.
-$TestCommit = & $PSScriptRoot/get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion -NginxPlusVersion $NginxPlusVersion
-Write-Output "nginx-tests commit for NGINX $NginxVersion, NGINX Plus $($NginxPlusVersion): $TestCommit"
+# Get the version of nginx-tests to use with the open source NGINX. Where new
+# tests have been introduced, previous versions of NGINX do not always pass
+# them. run-unit-tests.ps1 changes to the commit of NGINX Plus for its run.
+$TestCommit = & $PSScriptRoot/get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion
+Write-Output "nginx-tests commit for NGINX $($NginxVersion): $TestCommit"
 
 
 # Download the nginx-tests repository

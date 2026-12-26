@@ -5,6 +5,8 @@
 .DESCRIPTION
     nginx-tests adds tests for new behavior, and an older NGINX does not
     always pass them, so each NGINX version range has a commit it passes.
+    The commit is for one binary. Give the NGINX version alone for an open
+    source NGINX, and the NGINX Plus release too for an NGINX Plus.
 
     An NGINX Plus release can carry behavior from a newer open source NGINX
     than the one it is based on. At the commit chosen by NGINX version, NGINX
@@ -18,8 +20,8 @@
     The open source NGINX version, such as 1.29.8.
 
 .PARAMETER NginxPlusVersion
-    The NGINX Plus release, such as 36 or 37.3.1, when the build is tested
-    against NGINX Plus.
+    The NGINX Plus release, such as 36 or 37.3.1, when the binary is NGINX
+    Plus.
 #>
 param(
     [Parameter(Mandatory)][string]$NginxVersion,
