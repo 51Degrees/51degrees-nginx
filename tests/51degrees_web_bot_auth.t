@@ -58,7 +58,7 @@ my @every = (@properties,
 	map { "AgentSignature$_" } qw/Purpose Name ProductToken CardUrl/);
 
 # Ten checks for each case, and those after the cases.
-my $n = 10 * scalar(@$corpus) + 38;
+my $n = 10 * scalar(@$corpus) + 48;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n)
 	->write_file_expand('nginx.conf', <<'EOF');
@@ -143,6 +143,31 @@ http {
 			try_files /wba =404;
 		}
 
+		# NGINX replaces the path and drops the query before the match in
+		# /moved-to. The error page also makes the method GET. A match
+		# directive has no such case, because it matches in the first location
+		# a request reaches.
+		location /moved {
+			rewrite ^ /moved-to? last;
+		}
+		location /refused {
+			error_page 403 =200 /moved-to?;
+			return 403;
+		}
+		location = /moved-to {
+			51D_get_javascript_single AgentSignatureReason;
+		}
+
+		# The match is made for a subrequest, which has its own path and query.
+		location /page {
+			ssi on;
+			ssi_types *;
+			try_files /page =404;
+		}
+		location = /included {
+			51D_get_javascript_single AgentSignatureReason;
+		}
+
 		# The match is made for the body, after NGINX has replaced the path,
 		# and the method where it is not GET or HEAD.
 		location /js-single {
@@ -164,6 +189,9 @@ $t->write_file('every', '');
 $t->write_file('js-single', '');
 $t->write_file('js-all', '');
 $t->write_file('js-nonce', '');
+$t->write_file('moved-to', '');
+$t->write_file('page', 'reason=<!--# include virtual="/included?a=b" -->;');
+$t->write_file('included', '');
 $t->run();
 
 ###############################################################################
@@ -358,6 +386,43 @@ foreach my $part (['@path', "/long/$escaped"], ['@query', "/long?$escaped"]) {
 		'Unverified,DirectoryUnavailable', "$part->[0] of ordinary length");
 }
 
+# The path is also that of the request line where NGINX replaces it for a
+# rewrite, an error page, or a subrequest. A method of 66,000 letters is as
+# long as the escaped path and query.
+sub reason {
+	my ($method, $target, $covered) = @_;
+	my %headers = %{$verified->{headers}};
+	$headers{'Signature-Input'} = sprintf($input, $covered);
+	my $lines = join('',
+		map { "$_->[0]: $_->[1]\n" } header_lines({ headers => \%headers }));
+	my $r = http("$method $target HTTP/1.0\nHost: localhost\n$lines\n");
+	return $r =~ /\r\n\r\n(?:reason=)?(\w+);?$/ ? $1 : undef;
+}
+foreach my $path (qw/moved refused page/) {
+	is(reason('GET', "/$path/$escaped", '@path'), 'BaseTooLarge',
+		"\@path is the text as it arrived in /$path");
+	is(reason('GET', "/$path?a=b", '@path" "@query" "@method'),
+		'DirectoryUnavailable',
+		"the request line of ordinary length in /$path");
+}
+# The headers are read again after an error page, when NGINX has also replaced
+# the query and the method.
+is(reason('GET', "/refused?$escaped", '@query'), 'BaseTooLarge',
+	'@query is the text as it arrived in /refused');
+is(reason('A' x 66000, '/refused', '@method'), 'BaseTooLarge',
+	'@method is the text as it arrived in /refused');
+
+# A directive gives at most 19,999 characters, and the other directives still
+# give the whole of their values.
+my %longNonce = %{$verified->{headers}};
+$longNonce{'Signature-Input'} = sprintf($input, '@path') .
+	';nonce="' . 'n' x 21000 . '"';
+my $long = request(undef, { headers => \%longNonce });
+is($long->{'x-agentsignaturenonce'}, 'n' x 19999,
+	'a value longer than a directive can give is cut short');
+is($long->{'x-ua-wba'}, 'Unverified,DirectoryUnavailable',
+	'a value cut short leaves the others alone');
+
 # The JavaScript directives give an AgentSignature property as they give any
 # other, with a comment where it has no value.
 foreach my $path (qw/js-single js-all/) {
@@ -394,11 +459,14 @@ SKIP: {
 		'the debug log says why an unsigned request has no values');
 
 	# The headers are read once for a request, however many directives and
-	# properties need them. The number after the process is the connection.
-	my %reads;
+	# properties need them, and once more after an error page, because NGINX
+	# clears the contexts of modules there. The number after the process is
+	# the connection.
+	my (%reads, %redirects);
 	$reads{$1}++ while
 		$log =~ /\*(\d+) 51Degrees read the signature headers/g;
-	is(scalar(grep { $_ > 1 } values %reads), 0,
+	$redirects{$1}++ while $log =~ /\*(\d+) internal redirect: /g;
+	is(scalar(grep { $reads{$_} > 1 + ($redirects{$_} || 0) } keys %reads), 0,
 		'the signature headers of a request are read once');
 }
 
