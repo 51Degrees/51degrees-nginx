@@ -374,6 +374,10 @@ typedef struct {
 	fiftyoneDegreesWebBotAuthResult noSignature;  /**< The answer for every
                                                        request with neither
                                                        signature header. */
+	fiftyoneDegreesWebBotAuthResult noMemory;     /**< The answer where memory
+                                                       runs out before the
+                                                       C library can read the
+                                                       signature headers. */
 	ngx_uint_t signatureNamed;                    /**< Whether a directive names
                                                        a property that the
                                                        signature headers can
@@ -774,8 +778,9 @@ ngx_http_51D_create_main_conf(ngx_conf_t *cf)
 
 /**
  * Initialise main config. Gives each Web Bot Auth setting that no directive
- * set the C library's default, and finds the answer for a request with no
- * signature headers, which is the same for every such request.
+ * set the C library's default, and makes the answers for a request with no
+ * signature headers and for one whose headers there is no memory to read,
+ * which are the same for every such request.
  * @param cf nginx config.
  * @param conf the module main config.
  * @return char* nginx conf status.
@@ -807,6 +812,18 @@ ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf)
 		0,
 		&fdmcf->noSignature,
 		exception);
+
+	// The same answer the C library gives where it runs out of memory itself.
+	fiftyoneDegreesWebBotAuthResult *noMemory = &fdmcf->noMemory;
+	*noMemory = fdmcf->noSignature;
+	noMemory->reason =
+		FIFTYONE_DEGREES_WEB_BOT_AUTH_REASON_DIRECTORY_UNAVAILABLE;
+	noMemory->status =
+		fiftyoneDegreesWebBotAuthReasonGetStatus(noMemory->reason);
+	noMemory->agent.noValue = noMemory->keyId.noValue =
+		noMemory->algorithm.noValue = noMemory->nonce.noValue =
+		noMemory->created.noValue = noMemory->expires.noValue =
+		FIFTYONE_DEGREES_WEB_BOT_AUTH_NO_VALUE_NOT_CARRIED;
 	return NGX_CONF_OK;
 }
 
@@ -2273,12 +2290,36 @@ static ngx_http_51D_ctx_t *get_ctx(ngx_http_request_t *r) {
 }
 
 /**
- * Get what the request's headers say about its Web Bot Auth signature. The
- * headers are read once for a request, however many matches and properties
- * need the answer. No signature is verified and no key directory is fetched.
+ * Get the answer for a request whose signature headers there is no memory to
+ * read, and say so in the debug log.
  * @param fdmcf module main config.
  * @param r the HTTP request.
- * @return the answer, or NULL where memory could not be allocated for it.
+ * @return the answer.
+ */
+static const fiftyoneDegreesWebBotAuthResult *get_no_memory_signature(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r) {
+	ngx_log_debug2(
+		NGX_LOG_DEBUG_HTTP,
+		r->connection->log,
+		0,
+		"51Degrees had no memory to read the signature headers: %s, %s",
+		fiftyoneDegreesWebBotAuthStatusGetText(fdmcf->noMemory.status),
+		fiftyoneDegreesWebBotAuthReasonGetText(fdmcf->noMemory.reason));
+	return &fdmcf->noMemory;
+}
+
+/**
+ * Get what the request's headers say about its Web Bot Auth signature. The
+ * headers are read once for a request, however many matches and properties
+ * need the answer. NGINX clears the contexts of modules when it redirects a
+ * request internally, such as to an error page, so they are read again after
+ * that, with the same text. No signature is verified and no key directory is
+ * fetched. Where memory runs out the answer is Unverified with the reason
+ * DirectoryUnavailable, and the next match or property tries again.
+ * @param fdmcf module main config.
+ * @param r the HTTP request.
+ * @return the answer, which is never NULL.
  */
 static const fiftyoneDegreesWebBotAuthResult *get_signature(
 	ngx_http_51D_main_conf_t *fdmcf,
@@ -2308,7 +2349,7 @@ static const fiftyoneDegreesWebBotAuthResult *get_signature(
 
 	ctx = get_ctx(r);
 	if (ctx == NULL) {
-		return NULL;
+		return get_no_memory_signature(fdmcf, r);
 	}
 	ngx_memzero(&request, sizeof(request));
 	if (get_header_lines(
@@ -2321,7 +2362,7 @@ static const fiftyoneDegreesWebBotAuthResult *get_signature(
 			r,
 			NGX_HTTP_51D_HEADER_SIGNATURE_AGENT,
 			&request.signatureAgent) != NGX_OK) {
-		return NULL;
+		return get_no_memory_signature(fdmcf, r);
 	}
 	get_host_and_protocol(r, &request);
 	get_request_line(r, &request);
@@ -2368,7 +2409,7 @@ static void set_is_crawler_from_signature(
 	ResultsHash *results) {
 	const fiftyoneDegreesWebBotAuthResult *signature =
 		get_signature(fdmcf, r);
-	if (signature == NULL || signature->carriesSignature == false) {
+	if (signature->carriesSignature == false) {
 		return;
 	}
 
@@ -2619,9 +2660,6 @@ static ngx_int_t add_signature_value(
 	fiftyoneDegreesWebBotAuthNoValue noValue;
 	bool hasValue;
 
-	if (signature == NULL) {
-		return add_no_value(r, dest, length, name, NULL);
-	}
 	noValue = fiftyoneDegreesWebBotAuthGetNoValue(signature, property);
 	if (noValue != FIFTYONE_DEGREES_WEB_BOT_AUTH_NO_VALUE_NONE) {
 		return add_no_value(
