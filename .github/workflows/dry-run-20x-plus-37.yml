@@ -1,0 +1,141 @@
+# Temporary. Runs the tests that failed on the two NGINX Plus 37 entries 20
+# times in a row at rc, on the image CI uses for them. It needs the NGINX Plus
+# subscription and the TAC data file, which only CI has. It changes no product
+# or test code. It runs on a push to this branch, because a workflow_dispatch
+# workflow has to be on the default branch to be dispatched. Read the result,
+# then delete the branch. Nothing merges.
+#
+# Setup and build are the repository's own CI scripts, so NGINX Plus, the
+# nginx-tests commit and the module are the ones a nightly uses. A file stops
+# at its first run that isn't clean, and each run has to show every named
+# check. nginx-tests skips the RFC 7540 priority checks where NGINX says it no
+# longer has them, so skipped checks are counted and printed on their own.
+
+name: Dry run 20x NGINX Plus 37 (temporary)
+
+on:
+  push:
+    branches: [ci/dry-run-20x-plus-37]
+
+permissions:
+  contents: read
+
+jobs:
+  plus-20x:
+    name: NGINX Plus ${{ matrix.plus }} 20x (NGINX ${{ matrix.nginx }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # As in ci/options.json.
+        include:
+          - { nginx: 1.29.8, plus: 37.0.10 }
+          - { nginx: 1.31.8, plus: 37.3.2 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NGINX_VERSION: ${{ matrix.nginx }}
+      PLUS_VERSION: ${{ matrix.plus }}
+      RUNS: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: 51degrees-nginx
+          persist-credentials: false
+          submodules: recursive
+      - name: Restore the data file
+        uses: 51Degrees/common-ci/actions/fetch-assets@main
+        env:
+          CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+        with:
+          assets: |
+            TAC-HashV41.hash
+      - name: Install NGINX Plus and the pinned nginx-tests
+        shell: pwsh
+        env:
+          NGINX_PLUS_KEY: ${{ secrets.NGINX_PLUS_KEY }}
+          NGINX_PLUS_CERT: ${{ secrets.NGINX_PLUS_CERT }}
+          NGINX_PLUS_JWT_TOKEN: ${{ secrets.NGINX_PLUS_JWT_TOKEN }}
+        run: ./51degrees-nginx/ci/setup-environment.ps1 -RepoName 51degrees-nginx -FullTests $true -NginxVersion $env:NGINX_VERSION -NginxPlusVersion $env:PLUS_VERSION
+      - name: Build the module
+        shell: pwsh
+        run: ./51degrees-nginx/ci/build-project.ps1 -NginxVersion $env:NGINX_VERSION
+      - name: Run each test 20 times in a row
+        shell: bash
+        run: |
+          # grep gives 1 for a count of none, so the script checks each result.
+          set +e -u
+          # NGINX Plus keeps its management state here, as in
+          # ci/run-unit-tests.ps1.
+          sudo chmod -R a+xrw /var/lib
+          data="$PWD/assets/TAC-HashV41.hash"
+          cd 51degrees-nginx
+          echo "51degrees-nginx $(git rev-parse HEAD), nginx-tests $(git -C tests/nginx-tests rev-parse HEAD)"
+          /usr/sbin/nginx -v
+          module="load_module $PWD/build/modules/ngx_http_51D_module.so;"
+          export TEST_NGINX_GLOBALS_HTTP="51D_file_path $data;"
+          log="$RUNNER_TEMP/run.log"
+          failed=0
+
+          # twenty <open|plus> <test file> <check>...
+          twenty() {
+            local binary=$1 file=$2 passed=0 skipped=0 run code check found
+            shift 2
+            if [ "$binary" = plus ]; then
+              export TEST_NGINX_BINARY=/usr/sbin/nginx
+              export TEST_NGINX_GLOBALS="mgmt {license_token /etc/nginx/license.jwt;} $module"
+            else
+              export TEST_NGINX_BINARY="$PWD/nginx"
+              export TEST_NGINX_GLOBALS="$module"
+            fi
+            for run in $(seq "$RUNS"); do
+              code=0
+              prove -v "$file" :: TAC-HashV41.hash > "$log" 2>&1 || code=$?
+              if grep -E '^not ok' "$log" | grep -vqE '# TODO'; then code=1; fi
+              if grep -qE 'skipped: ' "$log"; then code=1; fi
+              for check in "$@"; do
+                found=$(grep -cF -- " - $check" <(grep -E '^ok [0-9]+ - ' "$log"))
+                if [ "$found" -eq 0 ] && ! grep -qE '^ok [0-9]+ # skip RFC 7540 priority removed' "$log"; then
+                  echo "Not passed: $check"
+                  code=1
+                fi
+              done
+              if [ "$code" -ne 0 ]; then
+                echo "::error::$file on $binary, run $run of $RUNS failed."
+                echo "::group::Run $run, last 200 lines"
+                tail -200 "$log"
+                echo '::endgroup::'
+                failed=1
+                break
+              fi
+              passed=$((passed + 1))
+              skipped=$(grep -cE '^ok [0-9]+ # skip' "$log")
+            done
+            echo "PASSED $passed of $RUNS in a row: $file on NGINX $NGINX_VERSION $binary, $# named checks, $(grep -cE '^ok [0-9]+ - ' "$log") passed and $skipped skipped in the last run"
+          }
+
+          cookies=(
+            'Override cookie gives its own value (51D_JavascriptHardwareProfile=1234; c=d)'
+            'Override cookie gives its own value (a=b; 51D_JavascriptHardwareProfile=1234)'
+            'Override cookie gives its own value (a=b; 51D_JavascriptHardwareProfile=1234; c=d)'
+            'Override cookie gives its own value with two Cookie headers'
+          )
+          priority=(
+            'weight - PRIORITY 1'
+            'weight - HEADERS PRIORITY 1'
+            'dependency - PRIORITY 1'
+            'dependency - HEADERS PRIORITY 1'
+            'weighted dependency - PRIORITY 1'
+            'weighted dependency - PRIORITY 2'
+            'dependency - PRIORITY self - PROTOCOL_ERROR'
+            'dependency - PRIORITY self - GOAWAY'
+            'dependency - HEADERS self - PROTOCOL_ERROR'
+            'dependency - HEADERS self - GOAWAY'
+          )
+          # The module's own tests run on both. NGINX's three failed on NGINX
+          # Plus only, and the open source build here has no HTTP/2 or stream.
+          twenty open tests/51degrees.t "${cookies[@]}"
+          twenty plus tests/51degrees.t "${cookies[@]}"
+          twenty plus tests/nginx-tests/grpc.t 'set host - authority' 'set host - host'
+          twenty plus tests/nginx-tests/h2_priority.t "${priority[@]}"
+          twenty plus tests/nginx-tests/stream_ssl_preread_protocol.t 'client hello supported_versions'
+          exit $failed
