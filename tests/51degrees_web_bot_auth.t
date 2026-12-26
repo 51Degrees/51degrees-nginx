@@ -58,7 +58,7 @@ my @every = (@properties,
 	map { "AgentSignature$_" } qw/Purpose Name ProductToken CardUrl/);
 
 # Ten checks for each case, and those after the cases.
-my $n = 10 * scalar(@$corpus) + 48;
+my $n = 10 * scalar(@$corpus) + 112;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n)
 	->write_file_expand('nginx.conf', <<'EOF');
@@ -135,6 +135,34 @@ http {
 			add_header x-every $http_x_every;
 		}
 
+		location /room {
+			51D_match_all x-first AgentSignatureNonce,AgentSignature,IsMobile,AgentSignatureReason;
+			51D_match_all x-middle AgentSignature,AgentSignatureNonce,AgentSignatureReason,IsMobile;
+			51D_match_all x-last IsMobile,AgentSignature,AgentSignatureReason,AgentSignatureNonce;
+			51D_match_all x-twice AgentSignatureNonce,AgentSignatureNonce,AgentSignatureReason;
+			add_header x-first $http_x_first;
+			add_header x-middle $http_x_middle;
+			add_header x-last $http_x_last;
+			add_header x-twice $http_x_twice;
+		}
+
+		# A match and a javascript directive in one location read the
+		# headers once.
+		location /both {
+			51D_match_ua x-both AgentSignature;
+			51D_get_javascript_single AgentSignatureReason;
+			add_header x-both $http_x_both;
+		}
+
+		# Every property that a query argument can give the value of. Each needs
+		# the property that finds the value in the browser, which is why those
+		# are named too.
+		location /overrides {
+			51D_match_all x-scripts ScreenPixelsWidthJavaScript,ScreenPixelsHeightJavaScript,PixelRatioJavascript,HasWebDriverJavaScript,IsVerifiediPhoneJavaScript,IsVisibleJavaScript,ThirdPartyCookiesEnabledJavaScript;
+			51D_match_all x-overrides ScreenPixelsWidth,ScreenPixelsHeight,PixelRatio,HasWebDriver,IsVerifiediPhone,IsVisible,ThirdPartyCookiesEnabled,IsCrawler;
+			add_header x-overrides $http_x_overrides;
+		}
+
 		# Any path under this one gives the same file, so NGINX changes the
 		# path of the request after it arrives.
 		location /long {
@@ -176,8 +204,8 @@ http {
 		location /js-all {
 			51D_get_javascript_all AgentSignatureReason;
 		}
-		location /js-nonce {
-			51D_get_javascript_all AgentSignatureNonce;
+		location /js-purpose {
+			51D_get_javascript_all AgentSignaturePurpose;
 		}
 	}
 }
@@ -188,7 +216,10 @@ $t->write_file('wba', '');
 $t->write_file('every', '');
 $t->write_file('js-single', '');
 $t->write_file('js-all', '');
-$t->write_file('js-nonce', '');
+$t->write_file('js-purpose', '');
+$t->write_file('room', '');
+$t->write_file('both', '');
+$t->write_file('overrides', '');
 $t->write_file('moved-to', '');
 $t->write_file('page', 'reason=<!--# include virtual="/included?a=b" -->;');
 $t->write_file('included', '');
@@ -412,16 +443,40 @@ is(reason('GET', "/refused?$escaped", '@query'), 'BaseTooLarge',
 is(reason('A' x 66000, '/refused', '@method'), 'BaseTooLarge',
 	'@method is the text as it arrived in /refused');
 
-# A directive gives at most 19,999 characters, and the other directives still
-# give the whole of their values.
+# A value is given whole, however long it is, and so is every other value of
+# its directive. The lengths are around the 20,000 bytes a worker has for a
+# directive's values, and well over them.
 my %longNonce = %{$verified->{headers}};
-$longNonce{'Signature-Input'} = sprintf($input, '@path') .
-	';nonce="' . 'n' x 21000 . '"';
-my $long = request(undef, { headers => \%longNonce });
-is($long->{'x-agentsignaturenonce'}, 'n' x 19999,
-	'a value longer than a directive can give is cut short');
-is($long->{'x-ua-wba'}, 'Unverified,DirectoryUnavailable',
-	'a value cut short leaves the others alone');
+foreach my $length (19940 .. 20001, 45000) {
+	my $nonce = 'n' x $length;
+	$longNonce{'Signature-Input'} = sprintf($input, '@path') .
+		";nonce=\"$nonce\"";
+	my $got = request($desktopChrome,
+		{ headers => \%longNonce, target => '/room' });
+	is_deeply(
+		[@$got{qw/x-first x-middle x-last x-twice/}],
+		["$nonce,Unverified,$ismobile,DirectoryUnavailable",
+			"Unverified,$nonce,DirectoryUnavailable,$ismobile",
+			"$ismobile,Unverified,DirectoryUnavailable,$nonce",
+			"$nonce,$nonce,DirectoryUnavailable"],
+		"a value of $length characters first, in the middle, last, and twice");
+}
+is(request($desktopChrome, $verified)->{'x-mixed'},
+	"Unverified,$ismobile,NoMatch,DirectoryUnavailable",
+	'the request after a long value has its own');
+
+my $both = http("GET /both HTTP/1.0\nHost: localhost\n$signature\n");
+like($both, qr/^x-both: Unverified(?=\r).*\r\n\r\nDirectoryUnavailable$/ms,
+	'a match and a javascript directive in one location');
+
+# IsCrawler has room beside every value the request itself gives.
+my $overrides = request(undef, { %$verified, target => '/overrides?' .
+	join('&', map { "51D_$_=" . ($_ =~ /Pixel/ ? 7 : 'True') } qw/
+		ScreenPixelsWidth ScreenPixelsHeight PixelRatio HasWebDriver
+		IsVerifiediPhone IsVisible ThirdPartyCookiesEnabled
+		JavascriptGetHighEntropyValues/) });
+like($overrides->{'x-overrides'}, qr/,True$/,
+	'a signed request that gives other values too');
 
 # The JavaScript directives give an AgentSignature property as they give any
 # other, with a comment where it has no value.
@@ -429,7 +484,7 @@ foreach my $path (qw/js-single js-all/) {
 	like(http("GET /$path HTTP/1.0\nHost: localhost\n$signature\n"),
 		qr/\r\n\r\nDirectoryUnavailable$/, "/$path gives the reason");
 }
-like(http("GET /js-nonce HTTP/1.0\nHost: localhost\n$signature\n"),
+like(http("GET /js-purpose HTTP/1.0\nHost: localhost\n$signature\n"),
 	qr!\r\n\r\n/\* 51Degrees Javascript not available\. \*/$!,
 	'a property with no value gives a comment as the body');
 
@@ -466,7 +521,7 @@ SKIP: {
 	$reads{$1}++ while
 		$log =~ /\*(\d+) 51Degrees read the signature headers/g;
 	$redirects{$1}++ while $log =~ /\*(\d+) internal redirect: /g;
-	is(scalar(grep { $reads{$_} > 1 + ($redirects{$_} || 0) } keys %reads), 0,
+	ok(%reads && !grep({ $reads{$_} > 1 + ($redirects{$_} || 0) } keys %reads),
 		'the signature headers of a request are read once');
 }
 

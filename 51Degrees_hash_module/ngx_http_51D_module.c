@@ -2684,20 +2684,23 @@ static ngx_int_t add_signature_value(
  * @param values_string the string to append the returned value to.
  * @param requiredPropertyName the name of the property to get the value for.
  * @param length the size allocated to the values_string variable.
+ * @return the number of characters the whole list needs, so what was appended
+ * was cut short where this is not less than length.
  */
-void ngx_http_51D_get_value(
+static size_t ngx_http_51D_get_value(
 	ngx_http_51D_main_conf_t *fdmcf,
 	ngx_http_request_t *r,
 	char *values_string,
 	const char *requiredPropertyName,
 	size_t length) {
-	size_t remainingLength = length - strlen(values_string);
+	const size_t used = strlen(values_string);
+	size_t remainingLength = length - used;
 	ResultsHash *results = fdmcf->results;
 	DataSetHash *dataSet =
 		(DataSetHash *)results->b.b.dataSet;
 	const char *valueDelimiter = (const char *)fdmcf->valueSeparator.data;
 	ngx_int_t charsAdded = 0;
-	char *dest = values_string + strlen(values_string);
+	char *dest = values_string + used;
 
 	if (values_string[0] != '\0') {
 		charsAdded = snprintf(dest, remainingLength, "%s", valueDelimiter);
@@ -2841,14 +2844,44 @@ void ngx_http_51D_get_value(
 			r->connection->log,
 			0,
 			"51Degrees failed to construct value string.");
+		charsAdded = 0;
 	}
-	else if (charsAdded > (ngx_int_t)remainingLength) {
-		ngx_log_error(
-			NGX_LOG_WARN,
-			r->connection->log,
-			0,
-			"51Degrees value string is bigger than the available buffer.");
+	return (size_t)(dest - values_string) + (size_t)charsAdded;
+}
+
+/**
+ * Append the value of a property to a list of values, as
+ * ngx_http_51D_get_value does, and never cut short. A list that has no room
+ * for the value moves to memory from the request's pool that has.
+ * @param fdmcf 51Degrees module main config.
+ * @param r the current HTTP request.
+ * @param values the list, where len is the size of the memory at data. Both
+ * change where the list moves.
+ * @param propertyName the name of the property to append the value of.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t append_value(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r,
+	ngx_str_t *values,
+	const char *propertyName) {
+	const size_t used = ngx_strlen(values->data);
+	size_t needed;
+	u_char *larger;
+	while ((needed = ngx_http_51D_get_value(
+			fdmcf, r, (char *)values->data, propertyName, values->len)) >=
+		values->len) {
+		larger = ngx_pnalloc(r->pool, needed + 1);
+		if (larger == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		ngx_memcpy(larger, values->data, used);
+		larger[used] = '\0';
+		values->data = larger;
+		values->len = needed + 1;
 	}
+	return NGX_OK;
 }
 
 /**
@@ -2896,6 +2929,8 @@ u_char *getEscapedMatchedValueString(
 	ngx_http_51D_data_to_set *header,
 	int haveMatch,
 	ngx_str_t *userAgent) {
+	ngx_str_t values = {
+		FIFTYONE_DEGREES_MAX_STRING, (u_char *)fdmcf->valueString };
 	memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
 
 	// Get a match. If there are multiple instances of
@@ -2914,19 +2949,20 @@ u_char *getEscapedMatchedValueString(
 	for (property_index = 0;
 		property_index < (int)header->propertyCount;
 		property_index++) {
-		ngx_http_51D_get_value(
+		if (append_value(
 			fdmcf,
 			r,
-			fdmcf->valueString,
-			(const char *)header->property[property_index]->data,
-			FIFTYONE_DEGREES_MAX_STRING);
+			&values,
+			(const char *)header->property[property_index]->data) != NGX_OK) {
+			return NULL;
+		}
 	}
 
 	// Escape characters which cannot be added in a header value, most
 	// importantly '\n' and '\r'.
-	size_t valueStringLength = strlen(fdmcf->valueString);
+	size_t valueStringLength = ngx_strlen(values.data);
 	size_t escapedChars =
-		(size_t)ngx_escape_json(NULL, (u_char *)fdmcf->valueString, valueStringLength);
+		(size_t)ngx_escape_json(NULL, values.data, valueStringLength);
 	u_char *escapedValueString =
 		(u_char *)ngx_palloc(
 			r->pool, (valueStringLength + escapedChars + 1) * sizeof(char));
@@ -2934,7 +2970,7 @@ u_char *getEscapedMatchedValueString(
 		report_insufficient_memory_status(r->connection->log);
 		return NULL;
 	}
-	ngx_escape_json(escapedValueString, (u_char *)fdmcf->valueString, valueStringLength);
+	ngx_escape_json(escapedValueString, values.data, valueStringLength);
 	escapedValueString[valueStringLength + escapedChars] = '\0';
 
 	return escapedValueString;
@@ -3393,6 +3429,7 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 	ngx_http_51D_ctx_t *ctx;
 	ngx_str_t *userAgent;
 	const char *value;
+	ngx_str_t values;
 	size_t contentLength = 0;
 #if nginx_version >= 1023000
 	ngx_table_elt_t *cacheControl;
@@ -3460,6 +3497,8 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 			ngx_http_51D_get_user_agent(r, lMatchConf->body);
 
 		memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
+		values.data = (u_char *)fdmcf->valueString;
+		values.len = FIFTYONE_DEGREES_MAX_STRING;
 
 		if (lMatchConf->body->propertyCount > 0) {
 			// Get a match. If there are multiple instances of
@@ -3478,17 +3517,18 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 			}
 
 			// For each property, set the value in value_string_array.
-			ngx_http_51D_get_value(
+			if (append_value(
 				fdmcf,
 				r,
-				fdmcf->valueString,
-				(const char *)lMatchConf->body->property[0]->data,
-				FIFTYONE_DEGREES_MAX_STRING);
+				&values,
+				(const char *)lMatchConf->body->property[0]->data) != NGX_OK) {
+				return NGX_ERROR;
+			}
 		}
 
 		// The body is a copy of this request's value in the request's pool,
 		// so the value cannot change after the header is sent.
-		value = fdmcf->valueString;
+		value = (const char *)values.data;
 		contentLength = ngx_strlen(value);
 		if (contentLength == 0 ||
 			ngx_strcmp(value, FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) == 0) {
