@@ -35,8 +35,9 @@ my $corpus = corpus();
 
 # Two checks for each case, and those after the cases.
 my $t = Test::Nginx->new()->has(qw/http http_v2/)
-	->plan(2 * scalar(@$corpus) + 5)
-	->write_file_expand('nginx.conf', <<'EOF');
+	->plan(2 * scalar(@$corpus) + 5);
+
+my $conf = <<'EOF';
 
 daemon off;
 
@@ -53,9 +54,8 @@ http {
 	large_client_header_buffers 4 72k;
 
 	server {
-		listen       127.0.0.1:8080;
+		LISTEN
 		server_name  localhost;
-		http2        on;
 
 		location / {
 			51D_match_ua x-crawler IsCrawler;
@@ -71,6 +71,11 @@ http {
 
 EOF
 
+# NGINX has the http2 directive from 1.25.1 on.
+my $listen = $t->has_version('1.25.1') ?
+	"listen 127.0.0.1:8080;\n\t\thttp2 on;" : 'listen 127.0.0.1:8080 http2;';
+$conf =~ s/LISTEN/$listen/;
+$t->write_file_expand('nginx.conf', $conf);
 $t->write_file('wba', '');
 
 $t->run();
