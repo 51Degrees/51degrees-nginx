@@ -413,6 +413,7 @@ Every setting this repository reads is named `_51DEGREES_<NAME>`. Each one can b
 |`_51DEGREES_DD_PATH` *|The path of the Device Detection data file for the build, the tests, and the performance tests. When it is not set, the free Lite file in `cxx/data/device-detection` is used.|
 |`_51DEGREES_IPI_PATH` *|The path of the IP Intelligence data file, in the same way. When it is not set, a free file in `cxx/data/ip-intelligence` is used.|
 |`_51DEGREES_NGINX_VERSION` *|The version of NGINX to build.|
+|`_51DEGREES_NGINX_ARGS` *|More options for NGINX's `configure`. With `--with-http_ssl_module --with-http_v3_module`, `make test` also runs the Web Bot Auth tests over TLS and HTTP/3, which need the `openssl` command and the Perl modules IO::Socket::SSL and CryptX. It skips them, and says what is missing, in any other build.|
 |`_51DEGREES_API`|The module `make install` writes an example for and a static build links, which is `hash` (the default), `ipi`, or `mixed`.|
 |`_51DEGREES_EXAMPLE`|The example in `examples/hash` that `make install` writes as `build/nginx.conf`.|
 |`_51DEGREES_STATIC_BUILD` *|When set, links one module into the NGINX binary in place of building modules to load.|

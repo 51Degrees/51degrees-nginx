@@ -48,11 +48,10 @@ endif
 
 TESTS := tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_script_upstream.t \
 	tests/51degrees_web_bot_auth.t tests/51degrees_web_bot_auth_http2.t \
-	tests/51degrees_web_bot_auth_settings.t \
-	tests/51degrees_web_bot_auth_request.t \
-	tests/51degrees_sent_headers.t \
-	tests/51degrees_web_bot_auth_memory.t \
-	tests/51degrees_web_bot_auth_cache.t
+	tests/51degrees_web_bot_auth_http3.t tests/51degrees_web_bot_auth_tls.t \
+	tests/51degrees_web_bot_auth_settings.t tests/51degrees_web_bot_auth_request.t \
+	tests/51degrees_web_bot_auth_cache.t tests/51degrees_web_bot_auth_memory.t \
+	tests/51degrees_sent_headers.t
 
 # A test run writes a JUnit report to the file _51DEGREES_TEST_OUTPUT names.
 # Without it, the results go to the terminal. FIFTYONEDEGREES_TEST_OUTPUT,
@@ -266,7 +265,8 @@ configure: build
 	--sbin-path=$(CURDIR) \
 	--conf-path="nginx.conf" \
 	--with-http_sub_module \
-	--with-http_v2_module
+	--with-http_v2_module \
+	$(_51DEGREES_NGINX_ARGS)
 	# NGINX's configure has no setting for one module's compiler options, so
 	# the sanitizer build adds them to the rules it wrote for the modules'
 	# sources, which build objects under objs/addon, and stops if there are
