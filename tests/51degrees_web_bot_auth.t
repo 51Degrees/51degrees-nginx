@@ -1,35 +1,39 @@
 #!/usr/bin/perl
 
-# Tests that a request carrying a Web Bot Auth signature reads IsCrawler as
-# True in every match directive, and that any other request reads it as
-# device detection gave it.
+# Tests what a request's Web Bot Auth headers alone decide, in every
+# directive that gives a property. A request that carries a signature reads
+# IsCrawler as True, and any other request reads it as device detection gave
+# it. The AgentSignature properties say what the headers hold.
 #
 # A request carries a Web Bot Auth signature when it has both a Signature
 # and a Signature-Input header, and a Signature-Input member that is an
 # Inner List with the parameter tag="web-bot-auth", written as a String, has
 # a label that is also a Signature member whose value is a Byte Sequence.
 # That follows section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01 and
-# sections 2.3, 4.1, and 4.2 of RFC 9421. The check reads the headers and
-# does not verify the signature.
+# sections 2.3, 4.1, and 4.2 of RFC 9421. The module reads the headers. It
+# does not verify the signature, and fetches no key directory.
 #
-# The cases are in web-bot-auth/corpus.json. Each case gives the headers a
-# request sends and whether the Agent Signature Element of the .NET
-# pipeline set IsCrawler for them, with the outcome it gave. So these tests
-# also check that the module agrees with the .NET element case by case. A
-# case where the specification gives another answer than the .NET element
-# holds that answer as ruleIsCrawler, with the reason as rule.
+# The cases are in web-bot-auth/corpus.json. Each gives the headers a request
+# sends, with its method and target where the case needs its own. isCrawler
+# says whether the request carries a signature, and headersAlone gives the
+# AgentSignature properties, where null is a property with no value.
+# Where a case has agentSignature, that is the outcome where the key directory
+# is fetched and the signature is verified. directory says what that directory
+# did, being to answer, to give an error, or to be held until the wait for it
+# ended.
 
 ###############################################################################
 
 use warnings;
 use strict;
 use Test::More;
-use JSON::PP;
 
 BEGIN { use FindBin; chdir($FindBin::Bin); }
 
 use lib 'nginx-tests/lib';
 use Test::Nginx;
+use lib 'lib';
+use FiftyOneWebBotAuth qw(corpus header_lines header_text);
 
 ###############################################################################
 
@@ -43,15 +47,18 @@ select STDOUT; $| = 1;
 my $t_lite = scalar(@ARGV) == 0 || index($ARGV[0], "51Degrees-Lite") != -1;
 my $signed = 'True';
 
-my $corpus = do {
-	open(my $fh, '<:raw', 'web-bot-auth/corpus.json')
-		or die "Cannot read web-bot-auth/corpus.json: $!";
-	local $/;
-	decode_json(<$fh>);
-};
+my $corpus = corpus();
 
-# Five checks for each case, and six more.
-my $n = 5 * scalar(@$corpus) + 6;
+# The AgentSignature properties that a header can hold a value for.
+my @properties = map { "AgentSignature$_" }
+	('', qw/Reason Agent KeyId Algorithm Created Expires Nonce/);
+
+# Every AgentSignature property, those above and those with no value here.
+my @every = (@properties,
+	map { "AgentSignature$_" } qw/Purpose Name ProductToken CardUrl/);
+
+# Ten checks for each case, and those after the cases.
+my $n = 10 * scalar(@$corpus) + 38;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n)
 	->write_file_expand('nginx.conf', <<'EOF');
@@ -67,9 +74,16 @@ http {
 
 	51D_performance_profile IN_MEMORY;
 
+	# Room for the longest header of the corpus.
+	large_client_header_buffers 4 72k;
+
+	51D_match_ua x-main IsCrawler,AgentSignature;
+
 	server {
 		listen       127.0.0.1:8080;
 		server_name  localhost;
+
+		51D_match_all x-server AgentSignatureReason,IsCrawler;
 
 		location /wba {
 			51D_match_ua x-ua IsCrawler;
@@ -77,11 +91,68 @@ http {
 			51D_match_all x-all IsCrawler,IsMobile;
 			51D_match_ua x-var IsCrawler $arg_ua;
 			51D_match_all x-other IsMobile,BrowserName;
+			51D_match_ua x-ua-wba AgentSignature,AgentSignatureReason;
+			51D_match_ua_client_hints x-uach-wba AgentSignature,AgentSignatureReason;
+			51D_match_all x-all-wba AgentSignature,AgentSignatureReason;
+			51D_match_ua x-var-wba AgentSignature,AgentSignatureReason $arg_ua;
+			51D_match_all x-agentsignature AgentSignature;
+			51D_match_all x-agentsignaturereason AgentSignatureReason;
+			51D_match_all x-agentsignatureagent AgentSignatureAgent;
+			51D_match_all x-agentsignaturekeyid AgentSignatureKeyId;
+			51D_match_all x-agentsignaturealgorithm AgentSignatureAlgorithm;
+			51D_match_all x-agentsignaturecreated AgentSignatureCreated;
+			51D_match_all x-agentsignatureexpires AgentSignatureExpires;
+			51D_match_all x-agentsignaturenonce AgentSignatureNonce;
+			51D_match_all x-never AgentSignaturePurpose,AgentSignatureName,AgentSignatureProductToken,AgentSignatureCardUrl;
+			51D_match_all x-case agentsignature,AGENTSIGNATUREREASON;
+			51D_match_all x-mixed AgentSignature,IsMobile,AgentSignatureNonce,AgentSignatureReason;
+			add_header x-main $http_x_main;
+			add_header x-server $http_x_server;
+			add_header x-ua-wba $http_x_ua_wba;
+			add_header x-uach-wba $http_x_uach_wba;
+			add_header x-all-wba $http_x_all_wba;
+			add_header x-var-wba $http_x_var_wba;
+			add_header x-agentsignature $http_x_agentsignature;
+			add_header x-agentsignaturereason $http_x_agentsignaturereason;
+			add_header x-agentsignatureagent $http_x_agentsignatureagent;
+			add_header x-agentsignaturekeyid $http_x_agentsignaturekeyid;
+			add_header x-agentsignaturealgorithm $http_x_agentsignaturealgorithm;
+			add_header x-agentsignaturecreated $http_x_agentsignaturecreated;
+			add_header x-agentsignatureexpires $http_x_agentsignatureexpires;
+			add_header x-agentsignaturenonce $http_x_agentsignaturenonce;
+			add_header x-never $http_x_never;
+			add_header x-case $http_x_case;
+			add_header x-mixed $http_x_mixed;
 			add_header x-ua $http_x_ua;
 			add_header x-uach $http_x_uach;
 			add_header x-all $http_x_all;
 			add_header x-var $http_x_var;
 			add_header x-other $http_x_other;
+		}
+
+		location /every {
+			51D_match_ua x-every AgentSignature,AgentSignatureReason,AgentSignatureAgent,AgentSignatureKeyId,AgentSignatureAlgorithm,AgentSignatureCreated,AgentSignatureExpires,AgentSignatureNonce,AgentSignaturePurpose,AgentSignatureName,AgentSignatureProductToken,AgentSignatureCardUrl;
+			add_header x-every $http_x_every;
+		}
+
+		# Any path under this one gives the same file, so NGINX changes the
+		# path of the request after it arrives.
+		location /long {
+			51D_match_ua x-ua-wba AgentSignature,AgentSignatureReason;
+			add_header x-ua-wba $http_x_ua_wba;
+			try_files /wba =404;
+		}
+
+		# The match is made for the body, after NGINX has replaced the path,
+		# and the method where it is not GET or HEAD.
+		location /js-single {
+			51D_get_javascript_single AgentSignatureReason;
+		}
+		location /js-all {
+			51D_get_javascript_all AgentSignatureReason;
+		}
+		location /js-nonce {
+			51D_get_javascript_all AgentSignatureNonce;
 		}
 	}
 }
@@ -89,6 +160,10 @@ http {
 EOF
 
 $t->write_file('wba', '');
+$t->write_file('every', '');
+$t->write_file('js-single', '');
+$t->write_file('js-all', '');
+$t->write_file('js-nonce', '');
 $t->run();
 
 ###############################################################################
@@ -102,30 +177,30 @@ sub escape {
 	return $value;
 }
 
-# Sends a request with the User-Agent, also given as the ua argument, each
-# header line of the case, and any more query arguments, and returns the
-# values of the headers the location sets.
+# Sends a request with the User-Agent, also given as the ua argument, the
+# header lines of the case, and any more query arguments, and returns the
+# values of the headers the location sets. A case can give the method and the
+# target of the request. There is no User-Agent header where it is undefined.
 sub request {
-	my ($ua, $headers, $arguments) = @_;
-	my $lines = '';
-	foreach my $name (sort keys %$headers) {
-		my $value = $headers->{$name};
-		foreach my $line (ref($value) eq 'ARRAY' ? @$value : ($value)) {
-			$lines .= "$name: $line\n";
-		}
-	}
-	my $uri = '/wba?ua=' . escape($ua) . ($arguments // '');
-	my $r = http(<<EOF);
-HEAD $uri HTTP/1.1
+	my ($ua, $case, $arguments) = @_;
+	my $lines = join('', map { "$_->[0]: $_->[1]\n" } header_lines($case));
+	$lines .= "User-Agent: $ua\n" if defined $ua;
+	my $method = $case->{method} // 'HEAD';
+	my $uri = $case->{target} //
+		'/wba?ua=' . escape($ua // '') . ($arguments // '');
+	return values_of(http(<<EOF));
+$method $uri HTTP/1.1
 Host: localhost
 Connection: close
-User-Agent: $ua
 $lines
 EOF
+}
+
+# The values of the headers a response has whose names start with x-.
+sub values_of {
+	my ($r) = @_;
 	my %values;
-	foreach my $name (qw/x-ua x-uach x-all x-var x-other/) {
-		$values{$name} = $r =~ /^$name: ([^\r\n]*)\r?$/mi ? $1 : undef;
-	}
+	$values{lc $1} = $2 while $r =~ /^(x-[^:\r\n]*): ([^\r\n]*)\r?$/mgi;
 	return \%values;
 }
 
@@ -139,12 +214,8 @@ my $ismobile = (split(/,/, $plain->{'x-all'}))[1];
 
 foreach my $case (@$corpus) {
 	my $name = $case->{name};
-	my $got = request($desktopChrome, $case->{headers});
-	# Where the specification gives another answer than the .NET element,
-	# the case says so, and the module follows the specification.
-	my $expected = exists $case->{ruleIsCrawler} ?
-		$case->{ruleIsCrawler} : $case->{isCrawler};
-	if ($expected) {
+	my $got = request($desktopChrome, $case);
+	if ($case->{isCrawler}) {
 		is($got->{'x-ua'}, $signed, "$name: 51D_match_ua gives $signed");
 		is($got->{'x-uach'}, $signed,
 			"$name: 51D_match_ua_client_hints gives $signed");
@@ -163,6 +234,19 @@ foreach my $case (@$corpus) {
 	}
 	is($got->{'x-other'}, $plain->{'x-other'},
 		"$name: properties other than IsCrawler are unchanged");
+
+	my $outcome = join(',', @{$case->{headersAlone}}{@properties[0, 1]});
+	is($got->{'x-ua-wba'}, $outcome, "$name: 51D_match_ua gives $outcome");
+	is($got->{'x-uach-wba'}, $outcome,
+		"$name: 51D_match_ua_client_hints gives $outcome");
+	is($got->{'x-all-wba'}, $outcome, "$name: 51D_match_all gives $outcome");
+	is($got->{'x-var-wba'}, $outcome,
+		"$name: 51D_match_ua with a User-Agent from a variable gives $outcome");
+	my @named = grep { exists $case->{headersAlone}->{$_} } @properties;
+	is_deeply(
+		{ map { $_ => $got->{lc "x-$_"} } @named },
+		{ map { $_ => header_text($case->{headersAlone}->{$_}) } @named },
+		"$name: each AgentSignature property on its own");
 }
 
 # A User-Agent that device detection finds to be a crawler's keeps its value
@@ -171,17 +255,19 @@ my ($another) = grep { $_->{name} eq 'another-tag' } @$corpus;
 my $crawlerPlain = request($crawler, {});
 is($crawlerPlain->{'x-ua'}, $t_lite ? 'NoMatch' : 'True',
 	'a crawler\'s User-Agent with no signature reads IsCrawler as device detection gives it');
-my $crawlerOther = request($crawler, $another->{headers});
+my $crawlerOther = request($crawler, $another);
 is($crawlerOther->{'x-ua'}, $crawlerPlain->{'x-ua'},
 	'a crawler\'s User-Agent with a signature tagged other is unchanged');
 
 # A request after a signed one, on the same connection's worker, is not
 # changed by it.
 my ($verified) = grep { $_->{name} eq 'outcome-verified' } @$corpus;
-request($desktopChrome, $verified->{headers});
+my $signedValues = request($desktopChrome, $verified);
 my $after = request($desktopChrome, {});
 is($after->{'x-ua'}, $plain->{'x-ua'},
 	'a request after a signed one reads IsCrawler as device detection gives it');
+is($after->{'x-ua-wba'}, 'Absent,NoSignature',
+	'a request after a signed one has no signature of its own');
 
 # The signature is the request's, so it counts in a match of a User-Agent
 # from a variable even where that User-Agent is not the header's.
@@ -206,5 +292,114 @@ my $fromQuery = request($desktopChrome, {},
 	'&signature-input=' . escape($verified->{headers}->{'Signature-Input'}));
 is($fromQuery->{'x-ua'}, $plain->{'x-ua'},
 	'a signature in query arguments leaves IsCrawler unchanged');
+
+###############################################################################
+
+# Directives at http and server level, whose headers a location reads.
+is($signedValues->{'x-main'}, "$signed,Unverified",
+	'a directive at http level gives both answers for a signed request');
+is($signedValues->{'x-server'}, "DirectoryUnavailable,$signed",
+	'a directive at server level gives both answers for a signed request');
+is($plain->{'x-main'}, "$plain->{'x-ua'},Absent",
+	'a directive at http level gives both answers for an unsigned request');
+is($plain->{'x-server'}, "NoSignature,$plain->{'x-ua'}",
+	'a directive at server level gives both answers for an unsigned request');
+
+is($signedValues->{'x-case'}, 'Unverified,DirectoryUnavailable',
+	'an AgentSignature property is found without regard to case');
+is($signedValues->{'x-never'}, 'NoMatch,NoMatch,NoMatch,NoMatch',
+	'the purpose and the agent card properties have no value');
+is($signedValues->{'x-mixed'},
+	"Unverified,$ismobile,NoMatch,DirectoryUnavailable",
+	'AgentSignature properties keep their place among others');
+is($plain->{'x-mixed'}, "Absent,$ismobile,NoMatch,NoSignature",
+	'AgentSignature properties keep their place for an unsigned request');
+
+# An unsigned request that asks for every AgentSignature property. This is
+# the only request for them all, so what the debug log says below is about it.
+is(request($desktopChrome, { target => '/every' })->{'x-every'},
+	join(',', 'Absent', 'NoSignature', ('NoMatch') x (@every - 2)),
+	'an unsigned request has only an outcome and a reason');
+
+# A request with no User-Agent.
+my $noUaPlain = request(undef, {});
+my $noUa = request(undef, $verified);
+foreach my $name (qw/x-ua x-uach x-var/) {
+	is($noUa->{$name}, $signed,
+		"a signed request with no User-Agent gives $signed in $name");
+}
+foreach my $name (qw/x-ua-wba x-uach-wba x-all-wba x-var-wba/) {
+	is($noUa->{$name}, 'Unverified,DirectoryUnavailable',
+		"a signed request with no User-Agent gives its outcome in $name");
+	is($noUaPlain->{$name}, 'Absent,NoSignature',
+		"an unsigned request with no User-Agent gives Absent in $name");
+}
+
+# A request with no Host, which only HTTP/1.0 allows.
+my $signature = join('', map { "$_->[0]: $_->[1]\n" } header_lines($verified));
+my $noHost = values_of(http("HEAD /wba HTTP/1.0\n$signature\n"));
+is($noHost->{'x-ua-wba'}, 'Unverified,ComponentUnavailable',
+	'a signature that covers @authority needs the Host header');
+
+# The path and the query are counted as the request line has them. Each has
+# 22,000 escaped letters, so it is longer than the largest signature base only
+# where the escapes are left in.
+my $input = 'sig1=("@authority" "%s" "signature-agent";key="agent1");' .
+	'created=1735689600;expires=4889289600;keyid="abc";tag="web-bot-auth"';
+my $escaped = '%61' x 22000;
+foreach my $part (['@path', "/long/$escaped"], ['@query', "/long?$escaped"]) {
+	my %headers = %{$verified->{headers}};
+	$headers{'Signature-Input'} = sprintf($input, $part->[0]);
+	is(request(undef, { headers => \%headers, target => $part->[1] })
+			->{'x-ua-wba'},
+		'Unverified,BaseTooLarge', "$part->[0] is the text as it arrived");
+	is(request(undef, { headers => \%headers, target => '/long/%61?%61' })
+			->{'x-ua-wba'},
+		'Unverified,DirectoryUnavailable', "$part->[0] of ordinary length");
+}
+
+# The JavaScript directives give an AgentSignature property as they give any
+# other, with a comment where it has no value.
+foreach my $path (qw/js-single js-all/) {
+	like(http("GET /$path HTTP/1.0\nHost: localhost\n$signature\n"),
+		qr/\r\n\r\nDirectoryUnavailable$/, "/$path gives the reason");
+}
+like(http("GET /js-nonce HTTP/1.0\nHost: localhost\n$signature\n"),
+	qr!\r\n\r\n/\* 51Degrees Javascript not available\. \*/$!,
+	'a property with no value gives a comment as the body');
+
+$t->stop();
+SKIP: {
+	my $log = $t->read_file('error.log');
+	skip 'NGINX was built without its debug log', 3 if $log !~ / \[debug\] /;
+
+	like($log,
+		qr/51Degrees AgentSignatureNonce has no value: The signature did not carry this information/,
+		'the debug log says why a property has no value');
+
+	# Each property with no value has a message on the connection that asked
+	# for every property.
+	my ($connection) = $log =~ m!\*(\d+) http request line: "HEAD /every !;
+	my %messages;
+	$messages{$1} = $2 while defined $connection && $log =~
+		/\*$connection 51Degrees (\w+) has no value: ([^\r\n]+)/g;
+	my %expected =
+		map { $_ => 'No signature headers were present in the request' }
+		@every[2 .. $#every];
+	$expected{AgentSignaturePurpose} =
+		'The signature was not verified so the directory was not read';
+	$expected{"AgentSignature$_"} = 'No agent card available'
+		foreach qw/Name ProductToken CardUrl/;
+	is_deeply(\%messages, \%expected,
+		'the debug log says why an unsigned request has no values');
+
+	# The headers are read once for a request, however many directives and
+	# properties need them. The number after the process is the connection.
+	my %reads;
+	$reads{$1}++ while
+		$log =~ /\*(\d+) 51Degrees read the signature headers/g;
+	is(scalar(grep { $_ > 1 } values %reads), 0,
+		'the signature headers of a request are read once');
+}
 
 ###############################################################################

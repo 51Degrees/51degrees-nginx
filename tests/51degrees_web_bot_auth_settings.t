@@ -1,0 +1,183 @@
+#!/usr/bin/perl
+
+# Tests the Web Bot Auth settings, and the configurations that name only
+# properties the signature headers can give. Each setting is for the whole
+# http block, so each group of tests starts NGINX with its own configuration.
+
+###############################################################################
+
+use warnings;
+use strict;
+use Test::More;
+
+BEGIN { use FindBin; chdir($FindBin::Bin); }
+
+use lib 'nginx-tests/lib';
+use Test::Nginx;
+
+###############################################################################
+
+select STDERR; $| = 1;
+select STDOUT; $| = 1;
+
+my $periodMessage = 'must be no longer than 365 days';
+
+# Settings NGINX refuses, and what it says.
+my @refused = (
+	['51D_web_bot_auth_clock_skew 366d;',
+		qr/"51D_web_bot_auth_clock_skew" directive $periodMessage/],
+	['51D_web_bot_auth_max_lifetime 8761h;',
+		qr/"51D_web_bot_auth_max_lifetime" directive $periodMessage/],
+	['51D_web_bot_auth_clock_skew -1;',
+		qr/"51D_web_bot_auth_clock_skew" directive invalid value/],
+	['51D_web_bot_auth_max_lifetime soon;',
+		qr/"51D_web_bot_auth_max_lifetime" directive invalid value/],
+	['51D_web_bot_auth_older_signature_agent maybe;',
+		qr/invalid value "maybe" in "51D_web_bot_auth_older_signature_agent" directive, it must be "on" or "off"/],
+	['51D_web_bot_auth_clock_skew 1m; 51D_web_bot_auth_clock_skew 2m;',
+		qr/"51D_web_bot_auth_clock_skew" directive is duplicate/],
+	['51D_web_bot_auth_max_lifetime;',
+		qr/invalid number of arguments in "51D_web_bot_auth_max_lifetime"/],
+);
+
+my $PASSES = 'Unverified,DirectoryUnavailable';
+my $older = '"https://signature-agent.example"';
+
+# The time is relative to the test's own, with room for a slow machine.
+# Each has its settings, then what each request gives, as the seconds from
+# now to created and to expires, and a Signature-Agent header if not the
+# default.
+my @used = (
+	['', [
+		[-300, 300, $PASSES],
+		[-300, -30, $PASSES],
+		[-300, -90, 'Invalid,Expired'],
+		[30, 300, $PASSES],
+		[120, 300, 'Invalid,NotYetValid'],
+		[-40000000, 40000000, $PASSES],
+		[-300, 300, $PASSES, $older],
+	]],
+	['51D_web_bot_auth_clock_skew 0;', [
+		[-300, -10, 'Invalid,Expired'],
+		[60, 300, 'Invalid,NotYetValid'],
+		[-10, 300, $PASSES],
+	]],
+	['51D_web_bot_auth_clock_skew 365d; 51D_web_bot_auth_max_lifetime 1h;', [
+		[-31000000, -30999000, $PASSES],
+		[-1800, 1800, $PASSES],
+		[-1800, 1801, 'Invalid,Expired'],
+	]],
+	['51D_web_bot_auth_max_lifetime 365d;', [
+		[-10, 31535990, $PASSES],
+		[-10, 31535991, 'Invalid,Expired'],
+	]],
+	['51D_web_bot_auth_older_signature_agent off;', [
+		[-300, 300, 'Invalid,Malformed', $older],
+		[-300, 300, $PASSES],
+	]],
+	['51D_web_bot_auth_older_signature_agent on;', [
+		[-300, 300, $PASSES, $older],
+	]],
+);
+
+# Configurations whose directives name only these properties. A data file with
+# no IsCrawler starts with each of them.
+my @only = (
+	['IsCrawler', 'True'],
+	['AgentSignature', 'Unverified'],
+	['AgentSignatureReason,IsCrawler', 'DirectoryUnavailable,True'],
+);
+
+my $n = 2 * @refused + @only;
+$n += @{$_->[1]} foreach @used;
+
+my $t = Test::Nginx->new()->has(qw/http/)->plan($n);
+$t->write_file('wba', '');
+
+###############################################################################
+
+# Writes a configuration for the test object, with the settings and one
+# directive for the properties.
+sub configure {
+	my ($t, $settings, $properties) = @_;
+	my $conf = <<'EOF';
+
+daemon off;
+
+%%TEST_GLOBALS%%
+events {
+}
+
+http {
+	%%TEST_GLOBALS_HTTP%%
+
+	SETTINGS
+
+	server {
+		listen       127.0.0.1:8080;
+		server_name  localhost;
+
+		location /wba {
+			51D_match_ua x-answer PROPERTIES;
+			add_header x-answer $http_x_answer;
+		}
+	}
+}
+
+EOF
+	$conf =~ s/SETTINGS/$settings/;
+	$conf =~ s/PROPERTIES/$properties/;
+	$t->write_file_expand('nginx.conf', $conf);
+}
+
+# Sends a signed request, and returns the answer.
+sub answer {
+	my ($created, $expires, $agent) = @_;
+	my $now = time();
+	$created += $now;
+	$expires += $now;
+	my $covered = '"signature-agent"' . (defined $agent ? '' : ';key="agent1"');
+	$agent //= 'agent1="https://signature-agent.example"';
+	my $r = http(<<EOF);
+HEAD /wba HTTP/1.1
+Host: localhost
+Connection: close
+Signature: sig1=:AAAA:
+Signature-Input: sig1=("\@authority" $covered);created=$created;expires=$expires;keyid="abc";tag="web-bot-auth"
+Signature-Agent: $agent
+
+EOF
+	return $r =~ /^x-answer: ([^\r\n]*)/m ? $1 : undef;
+}
+
+foreach my $case (@refused) {
+	my ($settings, $message) = @$case;
+	configure($t, $settings, 'AgentSignature');
+	my $directory = $t->testdir();
+	my $output = `"$ENV{TEST_NGINX_BINARY}" -t -p "$directory/" -c nginx.conf -e error.log 2>&1`;
+	isnt($? >> 8, 0, "$settings stops the configuration");
+	like($output, $message, "$settings has a message");
+}
+
+foreach my $case (@used) {
+	my ($settings, $requests) = @$case;
+	configure($t, $settings, 'AgentSignature,AgentSignatureReason');
+	$t->run();
+	foreach my $request (@$requests) {
+		my ($created, $expires, $expected, $agent) = @$request;
+		is(answer($created, $expires, $agent), $expected,
+			($settings || 'no setting') . " created $created, expires " .
+				$expires . (defined $agent ? ', older form' : ''));
+	}
+	$t->stop();
+}
+
+foreach my $case (@only) {
+	my ($properties, $expected) = @$case;
+	configure($t, '', $properties);
+	$t->run();
+	is(answer(-300, 300), $expected, "only $properties is named");
+	$t->stop();
+}
+
+###############################################################################
