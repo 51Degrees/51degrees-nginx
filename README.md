@@ -215,7 +215,7 @@ Below is the list of directives that can be used with the 51Degrees modules. The
 |Syntax: `51D_web_bot_auth_older_signature_agent` *on \| off*;<br>Default: 51D_web_bot_auth_older_signature_agent on;<br>Context: main<br>Specify whether to read a `Signature-Agent` header that is one quoted string, as earlier drafts of [Web Bot Auth](#web-bot-auth) had it. When off, a signature that comes with one reads as `Malformed`.|
 
 ## Required properties
-The properties named in the Device Detection match and javascript directives form the required properties which the engine is initialized with. Detection only evaluates the components which the required properties belong to, so naming only the properties that are needed makes each match faster and reduces the shared memory size. Match metric properties (Drift, Difference, Method, MatchedNodes, UserAgents and DeviceId) are computed from the match itself and do not affect initialization. Directives which match on multiple headers also initialize the JavascriptGetHighEntropyValues property, so that decoded GetHighEntropyValues evidence can contribute to the match. The [AgentSignature properties](#agentsignature-properties) come from the request's headers, not from the data file. If the only directives are ones that match on the `User-Agent` alone, and they name only AgentSignature properties, all of the data file's properties are initialized. To avoid that, name one property of the data file as well, such as `IsMobile`. All of the data file's properties are initialized when no data set properties are named in any directive, or when `51D_set_resp_headers` is on, as the SetHeader properties it uses are discovered from the data file rather than named in directives. The IP Intelligence module initializes its engine with the properties named in `51D_match_ipi` directives in the same way.
+The properties named in the Device Detection match and javascript directives form the required properties which the engine is initialized with. Detection only evaluates the components which the required properties belong to, so naming only the properties that are needed makes each match faster and reduces the shared memory size. Match metric properties (Drift, Difference, Method, MatchedNodes, UserAgents and DeviceId) are computed from the match itself and do not affect initialization. Directives which match on multiple headers also initialize the JavascriptGetHighEntropyValues property, so that decoded GetHighEntropyValues evidence can contribute to the match. The [AgentSignature properties](#agentsignature-properties) come from the request's headers, not from the data file. If the only directives are ones that match on the `User-Agent` alone, and they name only AgentSignature properties, all of the data file's properties are initialized. The same happens where the data file has none of the properties named, such as the Lite file where `IsCrawler` is the only one. To avoid that, name one property the data file has as well, such as `IsMobile`. All of the data file's properties are initialized when no data set properties are named in any directive, or when `51D_set_resp_headers` is on, as the SetHeader properties it uses are discovered from the data file rather than named in directives. The IP Intelligence module initializes its engine with the properties named in `51D_match_ipi` directives in the same way.
 
 ## IP Intelligence performance profile
 The IP Intelligence module uses the HighPerformance profile of the engine unless `51D_performance_profile_ipi` names another. When the `51D_match_ipi` directives name some of the data file's properties, HighPerformance holds in shared memory only what those properties read, which is the data of their components, their values and the strings of those values. A lookup that reads them reads nothing from the file. Naming only the properties that are needed therefore saves memory. With the Enterprise data file and only Asn and AsnName named, the engine holds 116 MB, where holding everything takes 6,356 MB, as measured in [51degrees-cxx#114](https://github.com/51Degrees/51degrees-cxx/pull/114). When no properties are named, or every one is, HighPerformance holds the whole file.
@@ -255,7 +255,7 @@ Only the request's own headers are read, never query arguments. The free Lite da
 ```
 
 ### AgentSignature properties
-The AgentSignature properties say what the signature headers hold. Name them in any Device Detection match or javascript directive, as you would a property of the data file. They work with every data file, including Lite, and for a request with no `User-Agent`.
+The AgentSignature properties say what the signature headers hold. They say what a request claims, and not who sent it. Name the properties in any Device Detection match directive, as you would a property of the data file. The javascript directives take them too, apart from `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce`, whose values are text from the request. NGINX stops with a message if one of those four is named there. They work with every data file, including Lite, and for a request with no `User-Agent`.
 ```
 51D_match_all x-agent-signature AgentSignature,AgentSignatureReason;
 51D_match_all x-agent AgentSignatureAgent;
@@ -277,9 +277,9 @@ The module doesn't verify the signature, and it doesn't fetch the agent's key di
 
 A property with no value reads `NoMatch`, as any other property does. For example, a request that isn't signed has no `AgentSignatureAgent`. When NGINX writes its [debug log](https://nginx.org/en/docs/debugging_log.html), the log says why each AgentSignature property has no value.
 
-A value from the headers can contain the character that separates the values of a directive. So give `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce` a header of their own, as the example does for `AgentSignatureAgent`.
+A value from the headers can contain the character that separates the values of a directive. So give `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce` a header of their own, as the example does for `AgentSignatureAgent`. As in any header the module sets, a quote or a backslash in a value has a backslash before it. A long value is given whole, and so are the values after it.
 
-The checks use the `Host` header, the method, the path, and the query as they arrived, before any rewrite. The scheme is that of the connection to NGINX. Headers such as `X-Forwarded-Proto` aren't read for it.
+The checks use the host, the method, the path, and the query as they arrived, before any rewrite. The host is the one in the request target, which is the `:authority` of HTTP/2 and HTTP/3 or an address such as `http://example.com/page`. Where the target has no host, it's the `Host` header. The scheme is that of the connection to NGINX. Headers such as `X-Forwarded-Proto` aren't read for it. An NGINX built without both `--with-http_ssl_module` and `--with-compat` can't tell the scheme, so a signature that covers it reads `Unverified` with the reason `ComponentUnavailable`.
 
 ### Caching
 `IsCrawler` depends on the `Signature` and `Signature-Input` headers, as well as on the headers that device detection uses. The AgentSignature properties depend on those two, on `Signature-Agent` and `Host`, on the scheme, method, path, and query, and on the time. So a response built from any of these properties is right only for requests with the same values.
@@ -309,7 +309,7 @@ proxy_cache_key "$scheme$host$request_uri$line_feed$http_x_signed$line_feed$http
 ```
 The key has to keep its parts apart, or two different requests can have the same key. A line feed does that, because no header or address can have one in it. The key also has the module's own answer, because the headers alone don't decide it. A signature expires, for example.
 
-Before NGINX 1.23.0, a variable such as `$http_x_signed` holds only the first line of a header that comes more than once. So on an earlier version, use the first way, and remove the client's own `X-Signed` header before the request reaches NGINX.
+Before NGINX 1.23.0, a variable such as `$http_signature` holds only the first line of a header that comes more than once. So on an earlier version, use the first way.
 
 Neither way covers the headers that device detection reads, such as `User-Agent`. If the response depends on device detection too, as one built from `IsCrawler` does, add those headers to the key.
 
@@ -327,6 +327,8 @@ will give a header named `x-device` with a value like `Desktop,Firefox,Ubuntu`. 
 51D_match_all x-platform PlatformName;
 ```
 giving three separate headers.
+
+Where a request comes with a header that a Device Detection match directive sets, that header is taken out of the request first. So the header holds the module's value and nothing else, here and in a request that NGINX passes on. Names that differ only in case, or in a hyphen for an underscore, count as the same.
 
 Values returned by `51D_match_ipi` take the form `"value":weight` where the weight is a number between 0 and 1 indicating the confidence the engine has in the value. A property may return more than one weighted value separated by a pipe. The double quotes are escaped with a backslash when set in a header.
 
