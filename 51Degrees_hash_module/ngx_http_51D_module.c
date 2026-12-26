@@ -2233,8 +2233,11 @@ static void get_request_line(
 }
 
 /**
- * Get the host and the scheme the request arrived with. The scheme is that of
- * the connection to this server, and never one a forwarded header gives.
+ * Get the host and the scheme the request arrived with. Where the request
+ * target has a host, being an absolute one or the :authority of HTTP/2 and
+ * HTTP/3, that is the host and the Host header is not used, as RFC 9421
+ * section 2.2.3 and RFC 9112 section 3.2.2 say. The scheme is that of the
+ * connection to this server, and never one a forwarded header gives.
  * @param r the HTTP request.
  * @param request to set the host and protocol of.
  */
@@ -2243,19 +2246,27 @@ static void get_host_and_protocol(
 	fiftyoneDegreesWebBotAuthRequest *request) {
 	static const char http[] = "http";
 	static const char https[] = "https";
-	if (r->headers_in.host != NULL) {
+	u_char *end;
+	if (r->host_start != NULL) {
+		if (r->http_version >= NGX_HTTP_VERSION_20) {
+			end = r->host_end;
+		}
+		else {
+			// Whether host_end is before or after a port depends on the
+			// version of NGINX, so look for what ends the host and port.
+			u_char *last = r->request_line.data + r->request_line.len;
+			for (end = r->host_start;
+				end < last && *end != '/' && *end != '?' && *end != ' ';
+				end++) {
+			}
+		}
+		request->host.text = (const char *)r->host_start;
+		request->host.length = (size_t)(end - r->host_start);
+	}
+	else if (r->headers_in.host != NULL) {
 		request->host.text = (const char *)r->headers_in.host->value.data;
 		request->host.length = r->headers_in.host->value.len;
 	}
-#ifdef NGX_HTTP_VERSION_30
-	else if (r->http_version == NGX_HTTP_VERSION_30 &&
-		r->host_start != NULL) {
-		// NGINX makes a Host header from the :authority of an HTTP/2 request,
-		// and none from that of an HTTP/3 request.
-		request->host.text = (const char *)r->host_start;
-		request->host.length = (size_t)(r->host_end - r->host_start);
-	}
-#endif
 #if (NGX_SSL || NGX_COMPAT)
 	// A build with neither cannot tell, so the scheme is left absent.
 	if (r->connection->ssl != NULL) {
