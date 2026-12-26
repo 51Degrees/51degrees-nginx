@@ -3891,6 +3891,25 @@ ngx_http_51D_set_body(
 		return NGX_CONF_ERROR;
 	}
 
+	// The value of these is text from the request, which is not a script.
+	switch (fiftyoneDegreesWebBotAuthGetPropertyFromName(propertiesString)) {
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_AGENT:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_KEY_ID:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_ALGORITHM:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_NONCE:
+		ngx_conf_log_error(
+			NGX_LOG_EMERG,
+			cf,
+			0,
+			"\"%V\" directive does not take \"%V\", because its value is "
+			"text from the request",
+			&value[0],
+			&value[1]);
+		return NGX_CONF_ERROR;
+	default:
+		break;
+	}
+
 	return set_data(cf, body, value, propertiesString, propertiesCount, fdmcf);
 }
 

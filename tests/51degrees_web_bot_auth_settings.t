@@ -59,6 +59,10 @@ my @refused = (
 		qr/"51D_web_bot_auth_clock_skew" directive is duplicate/],
 	['51D_web_bot_auth_max_lifetime;',
 		qr/invalid number of arguments in "51D_web_bot_auth_max_lifetime"/],
+	['server { 51D_web_bot_auth_clock_skew 1m; }',
+		qr/"51D_web_bot_auth_clock_skew" directive is not allowed here/],
+	['server { location / { 51D_web_bot_auth_max_lifetime 1h; } }',
+		qr/"51D_web_bot_auth_max_lifetime" directive is not allowed here/],
 );
 
 my $PASSES = 'Unverified,DirectoryUnavailable';
@@ -109,7 +113,13 @@ my @only = (
 	['AgentSignatureReason,IsCrawler', 'DirectoryUnavailable,True'],
 );
 
-my $n = 2 * @refused + @only;
+# The properties the javascript directives refuse, in both directives.
+my @text = map { "AgentSignature$_" } qw/Agent KeyId Algorithm Nonce/;
+my @scripts = map {
+	("51D_get_javascript_single $_", "51D_get_javascript_all $_")
+} @text, lc $text[0];
+
+my $n = 2 * @refused + 2 * @scripts + @only + 2;
 $n += @{$_->[1]} foreach @used;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n);
@@ -174,13 +184,32 @@ EOF
 	return $r =~ /^x-answer: ([^\r\n]*)/m ? $1 : undef;
 }
 
+# Checks that NGINX refuses the configuration just written, and why.
+sub refused {
+	my ($t, $directive, $message) = @_;
+	my $directory = $t->testdir();
+	# NGINX has -e from 1.19.5 on.
+	my $log = $t->has_version('1.19.5') ? '-e error.log' : '';
+	my $output = `"$ENV{TEST_NGINX_BINARY}" -t -p "$directory/" -c nginx.conf $log 2>&1`;
+	isnt($? >> 8, 0, "$directive stops the configuration");
+	like($output, $message, "$directive has a message");
+	# NGINX leaves an empty pid file when it takes the configuration, and the
+	# next start would read it.
+	unlink("$directory/nginx.pid");
+}
+
 foreach my $case (@refused) {
 	my ($settings, $message) = @$case;
 	configure($t, $settings, 'AgentSignature');
-	my $directory = $t->testdir();
-	my $output = `"$ENV{TEST_NGINX_BINARY}" -t -p "$directory/" -c nginx.conf -e error.log 2>&1`;
-	isnt($? >> 8, 0, "$settings stops the configuration");
-	like($output, $message, "$settings has a message");
+	refused($t, $settings, $message);
+}
+
+# The javascript directives take no property whose value is text from the
+# request.
+foreach my $script (@scripts) {
+	my ($directive, $property) = split(/ /, $script);
+	configure($t, '', 'IsMobile', "$script;");
+	refused($t, $script, qr/"$directive" directive does not take "$property", because its value is text from the request/);
 }
 
 # NGINX loads every property of the data file when the directives name none of
@@ -207,5 +236,21 @@ foreach my $case (@only) {
 	is(answer(-300, 300), $expected, "only $properties is named");
 	$t->stop();
 }
+
+# A reload with another setting. The old worker answers until the new one does.
+configure($t, '51D_web_bot_auth_clock_skew 1m;',
+	'AgentSignature,AgentSignatureReason', '51D_match_ua x-ismobile IsMobile;');
+$t->run();
+is(answer(-300, -90), 'Invalid,Expired', 'the setting before a reload');
+configure($t, '51D_web_bot_auth_clock_skew 5m;',
+	'AgentSignature,AgentSignatureReason', '51D_match_ua x-ismobile IsMobile;');
+kill 'HUP', $t->read_file('nginx.pid');
+my $reloaded;
+for (1 .. 600) {
+	$reloaded = answer(-300, -90);
+	last if defined $reloaded && $reloaded eq $PASSES;
+	select undef, undef, undef, 0.1;
+}
+is($reloaded, $PASSES, 'the setting after a reload');
 
 ###############################################################################
