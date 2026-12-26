@@ -243,7 +243,7 @@ e.g.
 ## Web Bot Auth
 A request that carries a Web Bot Auth signature reads `IsCrawler` as `True` in every Device Detection match directive, whatever its `User-Agent` says. An automated agent that signs its requests under the IETF Web Bot Auth protocol says that it is an agent.
 
-A request carries a Web Bot Auth signature when it has both a `Signature` and a `Signature-Input` header, and a `Signature-Input` member that is an Inner List with the parameter `tag="web-bot-auth"`, written as a String, has a label that is also a `Signature` member whose value is a Byte Sequence, as [section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01#section-5.2) and sections [2.3](https://www.rfc-editor.org/rfc/rfc9421#section-2.3), [4.1](https://www.rfc-editor.org/rfc/rfc9421#section-4.1), and [4.2](https://www.rfc-editor.org/rfc/rfc9421#section-4.2) of RFC 9421 say. Both headers are read as RFC 8941 structured field dictionaries, and a header sent on more than one line is read as one value. An empty line adds nothing to that value. The check reads the headers and does not verify the signature. These leave `IsCrawler` as device detection gave it:
+A request carries a Web Bot Auth signature when it has both a `Signature` and a `Signature-Input` header, and a `Signature-Input` member that is an Inner List with the parameter `tag="web-bot-auth"`, written as a String, has a label that is also a `Signature` member whose value is a Byte Sequence, as [section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01#section-5.2) and sections [2.3](https://www.rfc-editor.org/rfc/rfc9421#section-2.3), [4.1](https://www.rfc-editor.org/rfc/rfc9421#section-4.1), and [4.2](https://www.rfc-editor.org/rfc/rfc9421#section-4.2) of RFC 9421 say. Both headers are read as RFC 8941 structured field dictionaries, and a header sent on more than one line is read as one value. An empty line keeps its comma, so that value can't be read. A header with no value is read as if it weren't sent. The check reads the headers and does not verify the signature. These leave `IsCrawler` as device detection gave it:
 - a header that cannot be read,
 - one of the two headers without the other,
 - signatures with another tag or none,
@@ -284,7 +284,7 @@ The checks use the `Host` header, the method, the path, and the query as they ar
 ### Caching
 `IsCrawler` depends on the `Signature` and `Signature-Input` headers, as well as on the headers that device detection uses. The AgentSignature properties depend on those two, on `Signature-Agent` and `Host`, on the scheme, method, path, and query, and on the time. So a response built from any of these properties is right only for requests with the same values.
 
-If you cache one, let the module's own answer decide, and not the raw headers. NGINX counts an empty value or a `0` as not set, and the module doesn't. There are two ways.
+If you cache one, let the module's own answer decide, and not the raw headers. NGINX counts a `0` as not set, and the module reads it as a value. There are two ways.
 
 The first leaves requests with a signature header out of the cache. It stores a response, and gives a stored one, only where `AgentSignature` is `Absent`. The `map` goes in the `http` block and the rest in the location.
 ```
@@ -307,7 +307,7 @@ map $http_host $line_feed {
 51D_match_all x-signed AgentSignature;
 proxy_cache_key "$scheme$host$request_uri$line_feed$http_x_signed$line_feed$http_signature$line_feed$http_signature_input$line_feed$http_signature_agent";
 ```
-The key has to keep its parts apart, or two different requests can have the same key. A line feed does that, because no header or address can have one in it. The key also has the module's own answer, because the raw headers don't say whether an empty one was sent.
+The key has to keep its parts apart, or two different requests can have the same key. A line feed does that, because no header or address can have one in it. The key also has the module's own answer, because the headers alone don't decide it. A signature expires, for example.
 
 Before NGINX 1.23.0, a variable such as `$http_x_signed` holds only the first line of a header that comes more than once. So on an earlier version, use the first way, and remove the client's own `X-Signed` header before the request reaches NGINX.
 

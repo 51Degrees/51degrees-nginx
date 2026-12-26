@@ -899,7 +899,7 @@
   },
   {
     "name": "signature-input-every-line-empty",
-    "description": "Signature-Input on two field lines, both empty, so it is present and empty",
+    "description": "Signature-Input on two field lines, both empty, so the value is a comma",
     "headers": {
       "Signature": "sig1=:8MdZGA1B/SXYvyoCY/IYPQlHZOSsbPKy16lxI+ugPZ7dWZiDVnttm/CITHWS6uqYE0k1IrDPy/M7OtYDknsiDQ==:",
       "Signature-Input": [
@@ -915,8 +915,24 @@
     }
   },
   {
+    "name": "signature-every-line-empty",
+    "description": "Signature on two field lines, both empty, so the value is a comma",
+    "headers": {
+      "Signature": [
+        "",
+        ""
+      ],
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "isCrawler": false,
+    "headersAlone": {
+      "AgentSignature": "Invalid",
+      "AgentSignatureReason": "Malformed"
+    }
+  },
+  {
     "name": "both-headers-empty",
-    "description": "Signature and Signature-Input both empty, so both are present",
+    "description": "Signature and Signature-Input both empty, which is the same as neither",
     "headers": {
       "Signature": "",
       "Signature-Input": "",
@@ -924,14 +940,86 @@
     },
     "isCrawler": false,
     "headersAlone": {
-      "AgentSignature": "Invalid",
-      "AgentSignatureReason": "Malformed",
+      "AgentSignature": "Absent",
+      "AgentSignatureReason": "NoSignature",
       "AgentSignatureAgent": null,
       "AgentSignatureKeyId": null,
       "AgentSignatureAlgorithm": null,
       "AgentSignatureCreated": null,
       "AgentSignatureExpires": null,
       "AgentSignatureNonce": null
+    }
+  },
+  {
+    "name": "empty-signature-alone",
+    "description": "Signature is empty and there is no Signature-Input",
+    "headers": {
+      "Signature": "",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "isCrawler": false,
+    "headersAlone": {
+      "AgentSignature": "Absent",
+      "AgentSignatureReason": "NoSignature",
+      "AgentSignatureAgent": null,
+      "AgentSignatureKeyId": null,
+      "AgentSignatureAlgorithm": null,
+      "AgentSignatureCreated": null,
+      "AgentSignatureExpires": null,
+      "AgentSignatureNonce": null
+    }
+  },
+  {
+    "name": "empty-signature-input-alone",
+    "description": "Signature-Input is empty and there is no Signature",
+    "headers": {
+      "Signature-Input": "",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "isCrawler": false,
+    "headersAlone": {
+      "AgentSignature": "Absent",
+      "AgentSignatureReason": "NoSignature",
+      "AgentSignatureAgent": null,
+      "AgentSignatureKeyId": null,
+      "AgentSignatureAlgorithm": null,
+      "AgentSignatureCreated": null,
+      "AgentSignatureExpires": null,
+      "AgentSignatureNonce": null
+    }
+  },
+  {
+    "name": "both-headers-only-spaces-and-tabs",
+    "description": "Signature and Signature-Input with only spaces and tabs, which are not part of a value",
+    "headers": {
+      "Signature": " \t ",
+      "Signature-Input": "\t",
+      "Signature-Agent": "agent1=\"https://signature-agent.example\""
+    },
+    "isCrawler": false,
+    "headersAlone": {
+      "AgentSignature": "Absent",
+      "AgentSignatureReason": "NoSignature",
+      "AgentSignatureAgent": null,
+      "AgentSignatureKeyId": null,
+      "AgentSignatureAlgorithm": null,
+      "AgentSignatureCreated": null,
+      "AgentSignatureExpires": null,
+      "AgentSignatureNonce": null
+    }
+  },
+  {
+    "name": "empty-signature-agent",
+    "description": "Signature-Agent is empty, which is the same as none",
+    "headers": {
+      "Signature": "sig1=:ya9WeBR7pavAKuU5kDxgVa6ttlIf2+Vcx3hkWDdBxAZHRGl2+NGWGIV09QJKasWsm7Xyka7pQen8KRavWVO5Aw==:",
+      "Signature-Input": "sig1=(\"@authority\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";tag=\"web-bot-auth\"",
+      "Signature-Agent": ""
+    },
+    "isCrawler": true,
+    "headersAlone": {
+      "AgentSignature": "Unverified",
+      "AgentSignatureReason": "NoAgent"
     }
   },
   {

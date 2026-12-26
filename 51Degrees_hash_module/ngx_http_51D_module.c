@@ -2188,7 +2188,9 @@ static bool next_header_line(
  * @param r the HTTP request.
  * @param name the header name, matched without regard to case.
  * @param field set to the value, which is part of the request's header or from
- * its pool. Its text is NULL where the request has no such header.
+ * its pool. Its text is NULL where the request has no such header, or has one
+ * line of it with no value, as RFC 9651 section 3.2 gives an empty Dictionary
+ * no header at all.
  * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
  * logged.
  */
@@ -2214,6 +2216,9 @@ static ngx_int_t get_header_lines(
 		}
 	}
 	field->length = length;
+	if (length == 0) {
+		field->text = NULL;
+	}
 	if (lines <= 1) {
 		return NGX_OK;
 	}
@@ -2408,6 +2413,12 @@ static const fiftyoneDegreesWebBotAuthResult *get_signature(
 			NGX_HTTP_51D_HEADER_SIGNATURE_AGENT,
 			&request.signatureAgent) != NGX_OK) {
 		ctx->signature = *get_no_memory_signature(fdmcf, r);
+		ctx->signatureRead = 1;
+		return &ctx->signature;
+	}
+	if (request.signature.text == NULL && request.signatureInput.text == NULL) {
+		// Those the request has are empty, so it is one with neither.
+		ctx->signature = fdmcf->noSignature;
 		ctx->signatureRead = 1;
 		return &ctx->signature;
 	}

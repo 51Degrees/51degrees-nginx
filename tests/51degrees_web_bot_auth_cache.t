@@ -37,7 +37,7 @@ foreach my $example ($section =~ /^```\n(.*?)^```$/msg) {
 my @names = ('unsigned requests only', 'a key for each');
 
 my $t = Test::Nginx->new()->has(qw/http proxy cache map/)
-	->plan(1 + 11 * @names);
+	->plan(1 + 12 * @names);
 
 # One server for each example, in front of one that answers with the module's
 # values for the request and with the page for its address.
@@ -88,7 +88,7 @@ my $maps = join('', @maps);
 $conf =~ s/MAPS\n/$maps/;
 $conf =~ s/SERVERS\n/$servers/;
 $t->write_file_expand('nginx.conf', $conf);
-$t->write_file($_, "page $_") foreach qw/a ab c d e f/;
+$t->write_file($_, "page $_") foreach qw/a ab b c d e f/;
 $t->run();
 
 ###############################################################################
@@ -130,10 +130,12 @@ foreach my $i (0 .. $#names) {
 	# Values that NGINX counts as not set.
 	ask($way, '/c', 'Signature: 0');
 	is(ask($way, '/c'), "c $UNSIGNED MISS", "$name: after a header of 0");
-	ask($way, '/d', 'Signature:', 'Signature-Input:');
-	is(ask($way, '/d'), "d $UNSIGNED MISS", "$name: after two empty headers");
+	is(ask($way, '/d', 'Signature:', 'Signature-Input:'),
+		"d $UNSIGNED MISS", "$name: two empty headers are as none");
 	is(ask($way, '/d'), "d $UNSIGNED HIT",
 		"$name: the next after two empty headers is from the cache");
+	ask($way, '/b', 'Signature:', 'Signature:');
+	is(ask($way, '/b'), "b $UNSIGNED MISS", "$name: after two empty lines");
 
 	# A signed request reads its own answer too, before and after one is
 	# stored, and after a request with the same text split another way.
