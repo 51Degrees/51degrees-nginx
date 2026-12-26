@@ -15,7 +15,9 @@ Describe 'get-nginx-tests-commit.ps1' {
         @{ Version = '1.19.8'; Commit = '3356f91a3fdae372d0946e4c89a9413f558c8017' }
         @{ Version = '1.23.2'; Commit = '3356f91a3fdae372d0946e4c89a9413f558c8017' }
         @{ Version = '1.23.3'; Commit = 'd87ee27450e662f2942fe9653391ed3351d91ca4' }
-        @{ Version = '1.31.8'; Commit = 'd87ee27450e662f2942fe9653391ed3351d91ca4' }
+        @{ Version = '1.31.3'; Commit = 'd87ee27450e662f2942fe9653391ed3351d91ca4' }
+        @{ Version = '1.31.4'; Commit = '25320bfddec3fd53383ed6623aa7d1d2e791bebf' }
+        @{ Version = '1.31.11'; Commit = '25320bfddec3fd53383ed6623aa7d1d2e791bebf' }
     ) {
         & $script:Script -NginxVersion $Version | Should -Be $Commit
     }

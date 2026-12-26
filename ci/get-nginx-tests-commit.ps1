@@ -40,6 +40,15 @@ $plusCommits = @(
     @{ Release = 37; Commit = 'cf2b5bf5f98f578a0a3da13c8c507c996f5f74fe' }
 )
 
+# The first NGINX version tested with 25320bf "Tests: adjusted resolver tests
+# for long names", which is the commit after cf2b5bf5. As NGINX's change log
+# says, 1.31.4 always sends the :authority pseudo-header to HTTP/2 and gRPC
+# backends, which grpc.t expects from f519ff3c on, and 1.31.7 ignores the RFC
+# 7540 priority signals, whose tests h2_priority.t skips from c784317e on.
+# NGINX 1.31.11 resolves no name longer than 255 octets, which
+# http_resolver.t expects from 25320bf on.
+$newerTestsFrom = [version]"1.31.4"
+
 if ($NginxPlusVersion) {
     $release = [int]($NginxPlusVersion -split '\.')[0]
     $plus = $plusCommits | Where-Object { $_.Release -le $release } |
@@ -56,4 +65,7 @@ if ($version -le [version]"1.19.5") {
 if ($version -le [version]"1.23.2") {
     return "3356f91a3fdae372d0946e4c89a9413f558c8017"
 }
-return "d87ee27450e662f2942fe9653391ed3351d91ca4" # NGINX Plus R36 passes it
+if ($version -lt $newerTestsFrom) {
+    return "d87ee27450e662f2942fe9653391ed3351d91ca4" # NGINX Plus R36 passes it
+}
+return "25320bfddec3fd53383ed6623aa7d1d2e791bebf"
