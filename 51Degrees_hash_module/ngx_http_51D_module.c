@@ -3031,6 +3031,107 @@ process(ngx_http_request_t *r,
 }
 
 /**
+ * Whether two header names give the same $http_ variable, which has the name
+ * in lower case with an underscore for each hyphen.
+ * @param a the first name.
+ * @param b the second name.
+ * @return true where they do.
+ */
+static bool is_same_variable(const ngx_str_t *a, const ngx_str_t *b) {
+	size_t i;
+	u_char ca, cb;
+	if (a->len != b->len) {
+		return false;
+	}
+	for (i = 0; i < a->len; i++) {
+		ca = a->data[i] == '-' ? '_' : ngx_tolower(a->data[i]);
+		cb = b->data[i] == '-' ? '_' : ngx_tolower(b->data[i]);
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Whether one of the match directives sets the header.
+ * @param matchConf the location, server, and main configs.
+ * @param name of the header.
+ * @return true where one does.
+ */
+static bool is_set_by_directive(
+	ngx_http_51D_match_conf_t *matchConf[FIFTYONE_DEGREES_CONFIG_LEVELS],
+	const ngx_str_t *name) {
+	ngx_http_51D_data_to_set *header;
+	int i;
+	for (i = 0; i < FIFTYONE_DEGREES_CONFIG_LEVELS; i++) {
+		for (header = matchConf[i]->header;
+			header != NULL;
+			header = header->next) {
+			if (is_same_variable(&header->headerName, name)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * Take each header a match directive sets out of the headers the request came
+ * with, so what is read from one is the module's own value, or nothing where
+ * the module sets none. NGINX has no way to take an item out of a list, and
+ * holds pointers to some of the items, so the others are copied to a new list.
+ * That is done only where there is one to take out.
+ * @param r the HTTP request.
+ * @param matchConf the location, server, and main configs.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t remove_sent_headers(
+	ngx_http_request_t *r,
+	ngx_http_51D_match_conf_t *matchConf[FIFTYONE_DEGREES_CONFIG_LEVELS]) {
+	ngx_list_t *headers = &r->headers_in.headers;
+	ngx_list_t kept;
+	ngx_list_part_t *part;
+	ngx_table_elt_t *h, *copy;
+	ngx_uint_t i, total = 0;
+	bool found = false;
+
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		total += part->nelts;
+		for (i = 0; found == false && i < part->nelts; i++) {
+			found = is_set_by_directive(matchConf, &h[i].key);
+		}
+	}
+	if (found == false) {
+		return NGX_OK;
+	}
+
+	if (ngx_list_init(
+		&kept, r->pool, total, sizeof(ngx_table_elt_t)) != NGX_OK) {
+		return report_insufficient_memory_status(r->connection->log);
+	}
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		for (i = 0; i < part->nelts; i++) {
+			if (is_set_by_directive(matchConf, &h[i].key) == false) {
+				copy = ngx_list_push(&kept);
+				if (copy == NULL) {
+					return report_insufficient_memory_status(
+						r->connection->log);
+				}
+				*copy = h[i];
+			}
+		}
+	}
+	// The first part of a list is in the list itself, and is the only one here.
+	*headers = kept;
+	headers->last = &headers->part;
+	return NGX_OK;
+}
+
+/**
  * Module handler, gets a match using either the User-Agent or multiple http
  * headers, then sets properties as headers.
  *
@@ -3084,6 +3185,12 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 
 	ngx_table_elt_t *h[totalHeaderCount];
 	memset(h, 0, totalHeaderCount * sizeof(ngx_table_elt_t *));
+
+	// Where this fails the request does, as it would otherwise go on with a
+	// value that is not the module's.
+	if (remove_sent_headers(r, matchConf) != NGX_OK) {
+		return NGX_HTTP_INTERNAL_SERVER_ERROR;
+	}
 
 	userAgent = ngx_http_51D_get_user_agent(r, NULL);
 
