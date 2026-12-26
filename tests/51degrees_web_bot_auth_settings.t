@@ -14,11 +14,32 @@ BEGIN { use FindBin; chdir($FindBin::Bin); }
 
 use lib 'nginx-tests/lib';
 use Test::Nginx;
+use POSIX qw/ WNOHANG /;
 
 ###############################################################################
 
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
+
+# The start that names only AgentSignature loads every property of the data
+# file. In a build with the sanitizers that can take longer than the five
+# seconds Test::Nginx waits for the pid file.
+{
+	no warnings 'redefine';
+	*Test::Nginx::waitforfile = sub ($;$) {
+		my ($self, $file, $pid) = @_;
+		my $exited;
+
+		for (1 .. 1200) {
+			return 1 if -e $file;
+			return 0 if $exited;
+			$exited = waitpid($pid, WNOHANG) != 0 if $pid;
+			select undef, undef, undef, 0.1;
+		}
+
+		return undef;
+	};
+}
 
 my $periodMessage = 'must be no longer than 365 days';
 
@@ -96,10 +117,11 @@ $t->write_file('wba', '');
 
 ###############################################################################
 
-# Writes a configuration for the test object, with the settings and one
-# directive for the properties.
+# Writes a configuration for the test object, with the settings, one directive
+# for the properties, and any other directives for the same location.
 sub configure {
-	my ($t, $settings, $properties) = @_;
+	my ($t, $settings, $properties, $others) = @_;
+	$others //= '';
 	my $conf = <<'EOF';
 
 daemon off;
@@ -120,6 +142,7 @@ http {
 		location /wba {
 			51D_match_ua x-answer PROPERTIES;
 			add_header x-answer $http_x_answer;
+			OTHERS
 		}
 	}
 }
@@ -127,6 +150,7 @@ http {
 EOF
 	$conf =~ s/SETTINGS/$settings/;
 	$conf =~ s/PROPERTIES/$properties/;
+	$conf =~ s/OTHERS/$others/;
 	$t->write_file_expand('nginx.conf', $conf);
 }
 
@@ -159,9 +183,13 @@ foreach my $case (@refused) {
 	like($output, $message, "$settings has a message");
 }
 
+# NGINX loads every property of the data file when the directives name none of
+# them, and that takes seconds in a build with the sanitizers. These tests don't
+# need them, so they also name one property of the data file.
 foreach my $case (@used) {
 	my ($settings, $requests) = @$case;
-	configure($t, $settings, 'AgentSignature,AgentSignatureReason');
+	configure($t, $settings, 'AgentSignature,AgentSignatureReason',
+		'51D_match_ua x-ismobile IsMobile;');
 	$t->run();
 	foreach my $request (@$requests) {
 		my ($created, $expires, $expected, $agent) = @$request;
