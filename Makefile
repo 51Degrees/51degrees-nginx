@@ -50,7 +50,8 @@ TESTS := tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_script_up
 	tests/51degrees_web_bot_auth.t tests/51degrees_web_bot_auth_http2.t \
 	tests/51degrees_web_bot_auth_settings.t \
 	tests/51degrees_web_bot_auth_request.t \
-	tests/51degrees_sent_headers.t
+	tests/51degrees_sent_headers.t \
+	tests/51degrees_web_bot_auth_memory.t
 
 # A test run writes a JUnit report to the file _51DEGREES_TEST_OUTPUT names.
 # Without it, the results go to the terminal. FIFTYONEDEGREES_TEST_OUTPUT,

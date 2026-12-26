@@ -113,6 +113,12 @@
 #define FIFTYONE_DEGREES_CONFIG_LEVELS 3
 
 /**
+ * What NGINX prints after the name of a Web Bot Auth directive whose period
+ * the C library does not take.
+ */
+#define NGX_HTTP_51D_PERIOD_MESSAGE "must be no longer than 365 days"
+
+/**
  * Global module declaration.
  */
 ngx_module_t ngx_http_51D_module;
@@ -173,9 +179,15 @@ static char *ngx_http_51D_set_srv(ngx_conf_t* cf, ngx_command_t *cmd, void *conf
  */
 static char *ngx_http_51D_set_main(ngx_conf_t* cf, ngx_command_t *cmd, void *conf);
 /**
- * Forward declaration of #ngx_http_51D_check_period.
+ * Forward declaration of #ngx_http_51D_check_clock_skew.
  */
-static char *ngx_http_51D_check_period(ngx_conf_t *cf, void *post, void *data);
+static char *ngx_http_51D_check_clock_skew(
+	ngx_conf_t *cf, void *post, void *data);
+/**
+ * Forward declaration of #ngx_http_51D_check_max_lifetime.
+ */
+static char *ngx_http_51D_check_max_lifetime(
+	ngx_conf_t *cf, void *post, void *data);
 
 // Request handler declaration.
 /**
@@ -828,7 +840,7 @@ ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf)
 }
 
 /**
- * Check a period a directive has just set. NGINX has already refused a
+ * Check a clock skew a directive has just set. NGINX has already refused a
  * negative one and one it cannot read.
  * @param cf nginx config.
  * @param post not used.
@@ -837,13 +849,31 @@ ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf)
  * name, and before the file and line, when it stops.
  */
 static char *
-ngx_http_51D_check_period(ngx_conf_t *cf, void *post, void *data)
+ngx_http_51D_check_clock_skew(ngx_conf_t *cf, void *post, void *data)
 {
 	fiftyoneDegreesWebBotAuthOptions options =
 		fiftyoneDegreesWebBotAuthDefaultOptions;
 	options.clockSkewSeconds = *(time_t *)data;
 	return fiftyoneDegreesWebBotAuthOptionsCheck(&options) ?
-		NGX_CONF_OK : "must be no longer than 365 days";
+		NGX_CONF_OK : NGX_HTTP_51D_PERIOD_MESSAGE;
+}
+
+/**
+ * Check a longest lifetime a directive has just set, as
+ * ngx_http_51D_check_clock_skew does a clock skew.
+ * @param cf nginx config.
+ * @param post not used.
+ * @param data the period, as a time_t in seconds.
+ * @return NGX_CONF_OK, or the message NGINX prints.
+ */
+static char *
+ngx_http_51D_check_max_lifetime(ngx_conf_t *cf, void *post, void *data)
+{
+	fiftyoneDegreesWebBotAuthOptions options =
+		fiftyoneDegreesWebBotAuthDefaultOptions;
+	options.maxLifetimeSeconds = *(time_t *)data;
+	return fiftyoneDegreesWebBotAuthOptionsCheck(&options) ?
+		NGX_CONF_OK : NGX_HTTP_51D_PERIOD_MESSAGE;
 }
 
 /**
@@ -1160,8 +1190,11 @@ static ngx_conf_enum_t ngx_http_51D_performance_profiles[] = {
 /**
  * The check of each Web Bot Auth period, made when its directive is read.
  */
-static ngx_conf_post_t ngx_http_51D_period_post = {
-	ngx_http_51D_check_period
+static ngx_conf_post_t ngx_http_51D_clock_skew_post = {
+	ngx_http_51D_check_clock_skew
+};
+static ngx_conf_post_t ngx_http_51D_max_lifetime_post = {
+	ngx_http_51D_check_max_lifetime
 };
 
 /**
@@ -1401,14 +1434,14 @@ static ngx_command_t  ngx_http_51D_commands[] = {
 	ngx_conf_set_sec_slot,
 	NGX_HTTP_MAIN_CONF_OFFSET,
 	offsetof(ngx_http_51D_main_conf_t, signatureClockSkew),
-	&ngx_http_51D_period_post },
+	&ngx_http_51D_clock_skew_post },
 
 	{ ngx_string("51D_web_bot_auth_max_lifetime"),
 	NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
 	ngx_conf_set_sec_slot,
 	NGX_HTTP_MAIN_CONF_OFFSET,
 	offsetof(ngx_http_51D_main_conf_t, signatureMaxLifetime),
-	&ngx_http_51D_period_post },
+	&ngx_http_51D_max_lifetime_post },
 
 	{ ngx_string("51D_web_bot_auth_older_signature_agent"),
 	NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
@@ -2327,7 +2360,8 @@ static const fiftyoneDegreesWebBotAuthResult *get_no_memory_signature(
  * request internally, such as to an error page, so they are read again after
  * that, with the same text. No signature is verified and no key directory is
  * fetched. Where memory runs out the answer is Unverified with the reason
- * DirectoryUnavailable, and the next match or property tries again.
+ * DirectoryUnavailable, which is held too. Only where there is no memory to
+ * hold an answer does the next match or property try again.
  * @param fdmcf module main config.
  * @param r the HTTP request.
  * @return the answer, which is never NULL.
@@ -2373,7 +2407,9 @@ static const fiftyoneDegreesWebBotAuthResult *get_signature(
 			r,
 			NGX_HTTP_51D_HEADER_SIGNATURE_AGENT,
 			&request.signatureAgent) != NGX_OK) {
-		return get_no_memory_signature(fdmcf, r);
+		ctx->signature = *get_no_memory_signature(fdmcf, r);
+		ctx->signatureRead = 1;
+		return &ctx->signature;
 	}
 	get_host_and_protocol(r, &request);
 	get_request_line(r, &request);
