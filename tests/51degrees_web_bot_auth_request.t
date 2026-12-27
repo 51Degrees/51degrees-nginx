@@ -137,10 +137,10 @@ covers('a header on two lines has no space or tab around either',
 
 # A request target that has a host, which is used in place of the Host header.
 foreach my $case (
-	['the same host', 'localhost', 'Host: localhost'],
-	['another host', 'target.example', 'Host: a.longer.name.example'],
-	['a port', 'target.example:8080', 'Host: localhost'],
-	['a port, where Host has another', 'localhost:8080', 'Host: localhost:81'],
+	['the name of the server', 'localhost', 'Host: localhost'],
+	['a host name', 'target.example', 'Host: a.longer.name.example'],
+	['a host name and a port', 'target.example:8080', 'Host: localhost'],
+	['the name of the server and a port', 'localhost:8080', 'Host: localhost:81'],
 	['an IPv6 address', '[2001:db8::1]', 'Host: localhost'],
 	['an IPv6 address and a port', '[2001:db8::1]:8080', 'Host: localhost'],
 ) {
@@ -164,8 +164,9 @@ covers('@target-uri of an absolute request target',
 
 my @signed = ('Signature: sig1=:AAAA:',
 	'Signature-Input: sig1=' . input('', '"@authority"', $agent[0]), $agentLine);
-is(answer('GET http://target.example:/page HTTP/1.1', 'Host: a.b', @signed),
-	$PASSES, 'an absolute request target with an empty port');
+covers('an absolute request target with an empty port',
+	['GET http://target.example:/page HTTP/1.1', 'Host: a.b', $agentLine],
+	'"@authority"', 'target.example:', @agent);
 is(answer('GET http://user@target.example/page HTTP/1.1', 'Host: a.b', @signed),
 	400, 'NGINX refuses user information in the request target');
 

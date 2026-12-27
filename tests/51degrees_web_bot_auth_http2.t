@@ -17,6 +17,7 @@ use lib 'nginx-tests/lib';
 use Test::Nginx;
 use Test::Nginx::HTTP2;
 use lib 'lib';
+use FiftyOneTls qw(signed_request $limit);
 use FiftyOneWebBotAuth qw(corpus header_lines header_text);
 
 ###############################################################################
@@ -35,7 +36,7 @@ my $corpus = corpus();
 
 # Two checks for each case, and those after the cases.
 my $t = Test::Nginx->new()->has(qw/http http_v2/)
-	->plan(2 * scalar(@$corpus) + 5);
+	->plan(2 * scalar(@$corpus) + 9);
 
 my $conf = <<'EOF';
 
@@ -132,6 +133,19 @@ is(request($every)->{'x-agent'},
 my @start = ([':method', 'GET'], [':scheme', 'http'], [':path', '/wba']);
 is(request($every, @start, ['host', 'localhost'])->{'x-outcome'},
 	'Unverified,DirectoryUnavailable', 'a request with Host in its place');
+
+# A port is part of the host in both. A signature base at the limit with it is
+# under the limit without it.
+foreach my $field (qw/:authority host/) {
+	foreach my $more (0, 1) {
+		my $case = signed_request('http', 'localhost:8480', $limit + $more);
+		is(request($case, [':method', 'GET'], [':scheme', 'http'],
+				[':path', $case->{target}], [$field, 'localhost:8480'])
+				->{'x-outcome'},
+			'Unverified,' . ($more ? 'BaseTooLarge' : 'DirectoryUnavailable'),
+			"a base of $more bytes over the limit with a port in $field");
+	}
+}
 
 # The path and the query are counted as the request has them. The path has
 # 22,000 escaped letters, so it is longer than the largest signature base only

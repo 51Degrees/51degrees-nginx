@@ -62,12 +62,26 @@ Describe 'get-nginx-tests-commit.ps1' {
     }
 
     It 'gives run-unit-tests.ps1 the commit of NGINX Plus between the two full runs' {
-        $text = Get-Content -Raw (Join-Path $PSScriptRoot 'run-unit-tests.ps1')
-        $choice = $text.IndexOf('get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion -NginxPlusVersion $NginxPlusVersion')
-        $checkout = $text.IndexOf('git -C tests/nginx-tests reset --hard $plusCommit')
-        $text.IndexOf('make test-full') | Should -BeGreaterThan 0
-        $choice | Should -BeGreaterThan $text.IndexOf('make test-full')
-        $checkout | Should -BeGreaterThan $choice
-        $text.IndexOf('prove --formatter') | Should -BeGreaterThan $checkout
+        # The commands the script calls, in order, as PowerShell reads them. A
+        # comment is not one.
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot 'run-unit-tests.ps1'), [ref]$null, [ref]$null)
+        $commands = @($tree.FindAll(
+            { $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            Sort-Object { $_.Extent.StartOffset })
+        $order = foreach ($start in @(
+            'make test-full '
+            '& $PSScriptRoot/get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion -NginxPlusVersion $NginxPlusVersion'
+            'git -C tests/nginx-tests reset --hard $plusCommit'
+            'prove --formatter '
+        )) {
+            $found = @($commands | Where-Object { $_.Extent.Text.StartsWith($start) })
+            $found.Count | Should -Be 1 -Because "the script calls '$start' once"
+            $commands.IndexOf($found[0])
+        }
+        $order | Should -Be ($order | Sort-Object)
+        $choice = $commands[$order[1]].Parent.Parent
+        $choice | Should -BeOfType ([System.Management.Automation.Language.AssignmentStatementAst])
+        $choice.Left.Extent.Text | Should -Be '$plusCommit'
     }
 }

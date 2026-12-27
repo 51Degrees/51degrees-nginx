@@ -1,7 +1,7 @@
 package FiftyOneTls;
 
-# What the tests over TLS and HTTP/3 share, being a certificate made for the
-# run, and a request whose signature base has a chosen length.
+# What the tests over TLS, HTTP/2, and HTTP/3 share, being a certificate made
+# for the run, and a request whose signature base has a chosen length.
 #
 # The module reads the headers and verifies no signature, so the scheme and
 # the host of a request show in its answer only through the length of the
