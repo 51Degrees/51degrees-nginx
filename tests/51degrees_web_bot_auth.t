@@ -79,9 +79,13 @@ http {
 
 	51D_match_ua x-main IsCrawler,AgentSignature;
 
+	# The connection each request came on, which the debug log names too.
+	log_format connection '$connection $request_uri';
+
 	server {
 		listen       127.0.0.1:8080;
 		server_name  localhost;
+		access_log   %%TESTDIR%%/connection.log connection;
 
 		51D_match_all x-server AgentSignatureReason,IsCrawler;
 
@@ -497,9 +501,17 @@ SKIP: {
 		qr/51Degrees AgentSignatureNonce has no value: The signature did not carry this information/,
 		'the debug log says why a property has no value');
 
+	# What a connection asked for is taken from the access log, because an NGINX
+	# built without --with-debug writes no debug messages of its own and the
+	# module still can.
+	my %path = $t->read_file('connection.log') =~ m!^(\d+) (/[^?\s]*)!mg;
+
 	# Each property with no value has a message on the connection that asked
-	# for every property.
-	my ($connection) = $log =~ m!\*(\d+) http request line: "HEAD /every !;
+	# for every property. There are none to compare unless exactly one did.
+	my @asked = grep { $path{$_} eq '/every' } keys %path;
+	my $connection = @asked == 1 ? $asked[0] : undef;
+	diag(scalar(@asked) . ' connections asked for /every, not 1')
+		if !defined $connection;
 	my %messages;
 	$messages{$1} = $2 while defined $connection && $log =~
 		/\*$connection 51Degrees (\w+) has no value: ([^\r\n]+)/g;
@@ -515,14 +527,15 @@ SKIP: {
 
 	# The headers are read once for a request, however many directives and
 	# properties need them, and once more after an error page, because NGINX
-	# clears the contexts of modules there. The number after the process is
-	# the connection.
-	my (%reads, %redirects);
+	# clears the contexts of modules there. Only /refused has an error page.
+	# The number after the process is the connection.
+	my %reads;
 	$reads{$1}++ while
 		$log =~ /\*(\d+) 51Degrees read the signature headers/g;
-	$redirects{$1}++ while $log =~ /\*(\d+) internal redirect: /g;
-	ok(%reads && !grep({ $reads{$_} > 1 + ($redirects{$_} || 0) } keys %reads),
-		'the signature headers of a request are read once');
+	my @more = grep {
+		$reads{$_} > (($path{$_} // '') =~ m!^/refused! ? 2 : 1)
+	} keys %reads;
+	ok(%reads && !@more, 'the signature headers of a request are read once');
 }
 
 ###############################################################################
