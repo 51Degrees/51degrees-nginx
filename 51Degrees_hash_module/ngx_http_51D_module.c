@@ -399,6 +399,9 @@ typedef struct {
                                                        signature headers can
                                                        give without the data
                                                        file having it. */
+	ngx_uint_t dataPropertyNamed;                 /**< Whether a directive names
+                                                       a property that only the
+                                                       data file can have. */
 	ngx_http_51D_match_conf_t matchConf;          /**< The match to carry out in
 	                                                   this block's locations. */
 	ngx_shm_zone_t *shmZone;                      /**< The shared memory zone
@@ -711,9 +714,11 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 		&properties,
 		(const char *)fdmcf->dataFile.data,
 		exception);
-	if (EXCEPTION_CHECK(REQ_PROP_NOT_PRESENT) && fdmcf->signatureNamed) {
+	if (EXCEPTION_CHECK(REQ_PROP_NOT_PRESENT) &&
+		fdmcf->signatureNamed &&
+		fdmcf->dataPropertyNamed == 0) {
 		// The data file has none of the properties named, but the signature
-		// headers give at least one of them. So this is the same as naming no
+		// headers give every one of them. So this is the same as naming no
 		// property of the data file, which initialises them all.
 		fdmcf->properties[0] = '\0';
 		properties = get_properties_hash(fdmcf);
@@ -814,6 +819,7 @@ ngx_http_51D_create_main_conf(ngx_conf_t *cf)
 	conf->signatureMaxLifetime = NGX_CONF_UNSET;
 	conf->signatureOlderAgent = NGX_CONF_UNSET;
 	conf->signatureNamed = 0;
+	conf->dataPropertyNamed = 0;
 		
 	ngx_http_51D_init_match_conf(&conf->matchConf);
     return conf;
@@ -855,6 +861,13 @@ ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf)
 		0,
 		&fdmcf->noSignature,
 		exception);
+	if (EXCEPTION_FAILED) {
+		report_status(
+			cf->cycle->log,
+			exception->status,
+			(const char *)fdmcf->dataFile.data);
+		return NGX_CONF_ERROR;
+	}
 
 	// The same answer the C library gives where it runs out of memory itself.
 	fiftyoneDegreesWebBotAuthResult *noMemory = &fdmcf->noMemory;
@@ -3971,6 +3984,9 @@ set_data(
 		if (signatureProperty || StringCompare(
 				tok, FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY) == 0) {
 			fdmcf->signatureNamed = 1;
+		}
+		else if (!is_metadata(tok)) {
+			fdmcf->dataPropertyNamed = 1;
 		}
 
 		// A is not already included if it does not present

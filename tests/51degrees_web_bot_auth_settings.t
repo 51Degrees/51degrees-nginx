@@ -119,7 +119,7 @@ my @scripts = map {
 	("51D_get_javascript_single $_", "51D_get_javascript_all $_")
 } @text, lc $text[0];
 
-my $n = 2 * @refused + 2 * @scripts + @only + 2;
+my $n = 2 * @refused + 2 * @scripts + @only + 4;
 $n += @{$_->[1]} foreach @used;
 
 my $t = Test::Nginx->new()->has(qw/http/)->plan($n);
@@ -204,8 +204,12 @@ foreach my $case (@refused) {
 	refused($t, $settings, $message);
 }
 
-# The javascript directives take no property whose value is text from the
-# request.
+# A name the data file doesn't have stops NGINX beside an AgentSignature
+# property too, where no other property named is one of the data file's.
+configure($t, '', 'AgentSignature,IsMobil');
+refused($t, 'AgentSignature,IsMobil', qr/51Degrees .*propert/i);
+
+# The javascript directives take no property whose value is free text.
 foreach my $script (@scripts) {
 	my ($directive, $property) = split(/ /, $script);
 	configure($t, '', 'IsMobile', "$script;");
