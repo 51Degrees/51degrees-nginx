@@ -213,7 +213,7 @@ refused($t, 'AgentSignature,IsMobil', qr/51Degrees .*propert/i);
 foreach my $script (@scripts) {
 	my ($directive, $property) = split(/ /, $script);
 	configure($t, '', 'IsMobile', "$script;");
-	refused($t, $script, qr/"$directive" directive does not take "$property", because its value is text from the request/);
+	refused($t, $script, qr/"$directive" directive does not take "$property", because its value is free text/);
 }
 
 # NGINX loads every property of the data file when the directives name none of

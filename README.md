@@ -255,7 +255,7 @@ Only the request's own headers are read, never query arguments. The free Lite da
 ```
 
 ### AgentSignature properties
-The AgentSignature properties say what the signature headers hold. They say what a request claims, and not who sent it. Name the properties in any Device Detection match directive, as you would a property of the data file. The javascript directives take them too, apart from `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce`, whose values are text from the request. NGINX stops with a message if one of those four is named there. They work with every data file, including Lite, and for a request with no `User-Agent`.
+The AgentSignature properties say what the signature headers hold. They say what a request claims, and not who sent it. Name the properties in any Device Detection match directive, as you would a property of the data file. The javascript directives take them too, apart from `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce`, whose values are free text. NGINX stops with a message if one of those four is named there. They work with every data file, including Lite, and for a request with no `User-Agent`.
 ```
 51D_match_all x-agent-signature AgentSignature,AgentSignatureReason;
 51D_match_all x-agent AgentSignatureAgent;
@@ -273,7 +273,7 @@ The AgentSignature properties say what the signature headers hold. They say what
 |AgentSignatureNonce|The `nonce` of the signature|
 |AgentSignaturePurpose, AgentSignatureName, AgentSignatureProductToken, and AgentSignatureCardUrl|Always `NoMatch`, because their values come from documents the agent publishes, which the module doesn't fetch|
 
-The module doesn't verify the signature, and it doesn't fetch the agent's key directory. So `AgentSignature` is never `Verified`. A signature that passes every check of the headers reads `Unverified`, with the reason `DirectoryUnavailable`. The [table of reason codes](https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/agent-signature-element.md#reason-codes) in the Pipeline specification defines that reason as "The key directory could not be fetched or could not be read". The same table describes the others. `BaseTooLarge` means that the text the signature covers would be longer than 65,536 bytes.
+The module doesn't verify the signature, and it doesn't fetch the agent's key directory. So `AgentSignature` is never `Verified`. A signature that passes every check of the headers reads `Unverified`, with the reason `DirectoryUnavailable`. The [table of reason codes](https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/agent-signature-element.md#reason-codes) in the Pipeline specification defines that reason as "The key directory could not be fetched or could not be read". That table describes other reasons too. `BaseTooLarge` means that the text the signature covers would be longer than 65,536 bytes.
 
 A property with no value reads `NoMatch`, as any other property does. For example, a request that isn't signed has no `AgentSignatureAgent`. When NGINX writes its [debug log](https://nginx.org/en/docs/debugging_log.html), the log says why each AgentSignature property has no value.
 
@@ -284,7 +284,7 @@ The checks use the host, the method, the path, and the query as they arrived, be
 ### Caching
 `IsCrawler` depends on the `Signature` and `Signature-Input` headers, as well as on the headers that device detection uses. The AgentSignature properties depend on those two, on `Signature-Agent` and `Host`, on the scheme, method, path, and query, and on the time. So a response built from any of these properties is right only for requests with the same values.
 
-If you cache one, let the module's own answer decide, and not the raw headers. NGINX counts a `0` as not set, and the module reads it as a value. There are two ways.
+If you cache one, let the module's own answer decide. There are two ways.
 
 The first leaves requests with a signature header out of the cache. It stores a response, and gives a stored one, only where `AgentSignature` is `Absent`. The `map` goes in the `http` block and the rest in the location.
 ```
@@ -307,7 +307,7 @@ map $http_host $line_feed {
 51D_match_all x-signed AgentSignature;
 proxy_cache_key "$scheme$host$request_uri$line_feed$http_x_signed$line_feed$http_signature$line_feed$http_signature_input$line_feed$http_signature_agent";
 ```
-The key has to keep its parts apart, or two different requests can have the same key. A line feed does that, because no header or address can have one in it. The key also has the module's own answer, because the headers alone don't decide it. A signature expires, for example.
+A line feed keeps the parts of the key apart, because no header or address can have one in it. The key also has the module's own answer, because the headers alone don't decide it. A signature expires, for example.
 
 Before NGINX 1.23.0, a variable such as `$http_signature` holds only the first line of a header that comes more than once. So on an earlier version, use the first way.
 

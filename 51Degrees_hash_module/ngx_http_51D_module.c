@@ -2973,7 +2973,10 @@ static size_t ngx_http_51D_get_value(
 /**
  * Append the value of a property to a list of values, as
  * ngx_http_51D_get_value does, and never cut short. A list that has no room
- * for the value moves to memory from the request's pool that has.
+ * for the value moves to memory from the request's pool that has. That memory
+ * is no larger than the list needs, so each property can move it again. The
+ * most a directive takes is set by its number of properties and the length of
+ * their values.
  * @param fdmcf 51Degrees module main config.
  * @param r the current HTTP request.
  * @param values the list, where len is the size of the memory at data. Both
@@ -4155,7 +4158,7 @@ ngx_http_51D_set_body(
 		return NGX_CONF_ERROR;
 	}
 
-	// The value of these is text from the request, which is not a script.
+	// The value of these is free text, which is not a script.
 	switch (fiftyoneDegreesWebBotAuthGetPropertyFromName(propertiesString)) {
 	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_AGENT:
 	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_KEY_ID:
@@ -4166,7 +4169,7 @@ ngx_http_51D_set_body(
 			cf,
 			0,
 			"\"%V\" directive does not take \"%V\", because its value is "
-			"text from the request",
+			"free text",
 			&value[0],
 			&value[1]);
 		return NGX_CONF_ERROR;
