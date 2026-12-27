@@ -120,11 +120,16 @@ is_deeply(ask(@one), $WHOLE, 'a request with memory');
 
 # What the module holds for a request is its last allocation before it says in
 # the debug log that it read the headers, where no header has two lines.
-my ($size) = $t->read_file('error.log') =~
-	/.*malloc: [0-9A-F]+:(\d+)\n(?:(?!malloc: ).)*?read the signature headers/s;
-my ($got, $failures) = without($t, $size, @one);
-is_deeply($got, $NONE, 'no memory to hold an answer');
-cmp_ok($failures, '>', 0, 'and the log says so');
+my ($got, $failures);
+SKIP: {
+	skip 'NGINX has no debug log, as it is built without --with-debug', 2
+		if !$t->has_module('--with-debug');
+	my ($size) = $t->read_file('error.log') =~
+		/.*malloc: [0-9A-F]+:(\d+)\n(?:(?!malloc: ).)*?read the signature headers/s;
+	($got, $failures) = without($t, $size, @one);
+	is_deeply($got, $NONE, 'no memory to hold an answer');
+	cmp_ok($failures, '>', 0, 'and the log says so');
+}
 is_deeply(ask(@one), $WHOLE, 'and the request after it');
 
 # A header on two lines is joined in memory of its own.
@@ -152,8 +157,7 @@ SKIP: {
 }
 
 # A list of values that is longer than a worker's own memory. A directive that
-# cannot give the whole of one gives none, and the request's own header of the
-# name does not take its place.
+# cannot give the whole of one gives none.
 my $nonce = 'n' x 21000;
 my @long = ('/long', 'X-Answer: sent', "Signature-Input: $first;nonce=\"$nonce\"");
 is_deeply(ask(@long), ["$nonce,Unverified", 'DirectoryUnavailable'],
@@ -167,10 +171,8 @@ my @sent = ('/', 'X-Answer: sent', (map { "X-Filler-$_: a" } 1 .. 40),
 	"Signature-Input: $first");
 is_deeply(ask(@sent), $WHOLE, 'a header of the name of a directive');
 # The list that takes the place of the request's headers has room for all 45 of
-# them, and the size of one depends on the version of NGINX.
-my ($list) = grep { $_ == 45 * 48 || $_ == 45 * 56 }
-	$t->read_file('error.log') =~ /malloc: [0-9A-F]+:(\d+)/g;
-($got) = without($t, $list, @sent);
+# them. One is a pointer larger from NGINX 1.23.0.
+($got) = without($t, 45 * ($t->has_version('1.23.0') ? 56 : 48), @sent);
 is_deeply($got, [undef, undef], 'no memory to take it out');
 
 ###############################################################################
