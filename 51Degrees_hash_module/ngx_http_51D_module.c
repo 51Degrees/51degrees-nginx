@@ -2346,7 +2346,6 @@ static void get_host_and_protocol(
 	ngx_http_request_t *r,
 	fiftyoneDegreesWebBotAuthRequest *request) {
 	static const char http[] = "http";
-	static const char https[] = "https";
 	u_char *end;
 	if (r->host_start != NULL) {
 		if (r->http_version >= NGX_HTTP_VERSION_20) {
@@ -2368,15 +2367,14 @@ static void get_host_and_protocol(
 		request->host.text = (const char *)r->headers_in.host->value.data;
 		request->host.length = r->headers_in.host->value.len;
 	}
+	request->protocol.text = http;
+	request->protocol.length = sizeof(http) - 1;
 #if (NGX_SSL || NGX_COMPAT)
-	// A build with neither cannot tell, so the scheme is left absent.
+	// A build with neither has no TLS, and its connections have no ssl member.
 	if (r->connection->ssl != NULL) {
+		static const char https[] = "https";
 		request->protocol.text = https;
 		request->protocol.length = sizeof(https) - 1;
-	}
-	else {
-		request->protocol.text = http;
-		request->protocol.length = sizeof(http) - 1;
 	}
 #endif
 }

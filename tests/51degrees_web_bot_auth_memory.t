@@ -53,6 +53,16 @@ http {
 			try_files /page =404;
 		}
 
+		# This one has no file. NGINX makes an allocation for the file it
+		# sends, which has the size of the module's own in some builds.
+		location /none {
+			51D_match_ua x-answer AgentSignature,AgentSignatureReason,AgentSignatureKeyId;
+			51D_match_ua x-crawler IsCrawler;
+			add_header x-answer $http_x_answer always;
+			add_header x-crawler $http_x_crawler always;
+			log_not_found off;
+		}
+
 		location /long {
 			51D_match_ua x-answer AgentSignatureNonce,AgentSignature;
 			51D_match_ua x-crawler AgentSignatureReason;
@@ -130,7 +140,7 @@ SKIP: {
 		if !$t->has_module('--with-debug');
 	my ($size) = $t->read_file('error.log') =~
 		/.*malloc: [0-9A-F]+:(\d+)\n(?:(?!malloc: ).)*?read the signature headers/s;
-	($got, $failures) = without($t, $size, @one);
+	($got, $failures) = without($t, $size, '/none', $one[1]);
 	is_deeply($got, $NONE, 'no memory to hold an answer');
 	cmp_ok($failures, '>', 0, 'and the log says so');
 }
