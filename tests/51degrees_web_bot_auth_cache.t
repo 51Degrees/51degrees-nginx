@@ -37,7 +37,7 @@ foreach my $example ($section =~ /^```\n(.*?)^```$/msg) {
 my @names = ('unsigned requests only', 'a key for each');
 
 my $t = Test::Nginx->new()->has(qw/http proxy cache map/)
-	->plan(1 + 12 * @names);
+	->plan(9 + 12 * @names);
 
 # One server for each example, in front of one that answers with the module's
 # values for the request and with the page for its address.
@@ -55,6 +55,47 @@ foreach my $i (0 .. $#names) {
 	}
 ";
 }
+# The first example again, in a location that a request comes to from another.
+$servers .= "	server {
+		listen       127.0.0.1:8080;
+		server_name  sent-on;
+
+		location / {
+			try_files /none /index.php?\$args;
+		}
+		location = /index.php {
+			proxy_pass  http://127.0.0.1:8081;
+			add_header  x-cache \$upstream_cache_status;
+			51D_match_ua x-crawler IsCrawler;
+" . ($rest[0] // '') . "		}
+	}
+";
+
+# And with the directives in the server block, for the first location.
+my ($directives, $others) = ('', '');
+foreach my $line (split(/^/, $rest[0] // '')) {
+	if ($line =~ /^51D_/) {
+		$directives .= $line;
+	} else {
+		$others .= $line;
+	}
+}
+$servers .= "	server {
+		listen       127.0.0.1:8080;
+		server_name  sent-on-server;
+
+		51D_match_ua x-crawler IsCrawler;
+$directives
+		location / {
+			try_files /none /server.php?\$args;
+		}
+		location = /server.php {
+			proxy_pass  http://127.0.0.1:8081;
+			add_header  x-cache \$upstream_cache_status;
+			add_header  x-here \$http_x_signed;
+$others		}
+	}
+";
 my $conf = <<'EOF';
 
 daemon off;
@@ -79,6 +120,7 @@ SERVERS
 		location / {
 			51D_match_all x-answer AgentSignature,AgentSignatureReason;
 			add_header x-answer $http_x_answer;
+			add_header x-crawler "[$http_x_crawler]";
 		}
 	}
 }
@@ -88,7 +130,7 @@ my $maps = join('', @maps);
 $conf =~ s/MAPS\n/$maps/;
 $conf =~ s/SERVERS\n/$servers/;
 $t->write_file_expand('nginx.conf', $conf);
-$t->write_file($_, "page $_") foreach qw/a ab b c d e f/;
+$t->write_file($_, "page $_") foreach qw/a ab b c d e f index.php server.php/;
 $t->run();
 
 ###############################################################################
@@ -149,12 +191,42 @@ foreach my $i (0 .. $#names) {
 		qr/^f $PASSES (?:MISS|BYPASS)$/,
 		"$name: a signed request after one with the same text");
 
-	# The answer goes in a header the request can have too.
+	# The header the answer goes in holds the module's value alone.
 	ask($way, '/f', 'Signature: x', 'X-Signed: Absent');
 	is(ask($way, '/f'), "f $UNSIGNED MISS",
 		"$name: after a request with the header of the answer");
 	is(ask($way, '/f'), "f $UNSIGNED HIT",
 		"$name: the next after it is from the cache");
 }
+
+# The module sets its headers in the first location alone, so the example has
+# no answer here, and neither stores a response nor gives a stored one.
+my $sent = http("GET /x HTTP/1.0\nHost: sent-on\nX-Signed: Absent\n" .
+	"X-Crawler: SENT\n\n");
+like($sent, qr/^x-crawler: \[\]\r$/m, 'a request sent on: the headers');
+my $next = http("GET /x HTTP/1.0\nHost: sent-on\n\n");
+like($next, qr/^x-crawler: \[\]\r$/m, 'a request sent on: those of the next');
+like($next, qr/^x-cache: BYPASS\r$/m, 'a request sent on: not from the cache');
+# A request for the address itself comes to the example first.
+$next = http("GET /index.php HTTP/1.0\nHost: sent-on\nUser-Agent: agent\n\n");
+my ($crawler) = $next =~ /^x-crawler: \[(\w+)\]\r$/m;
+like($crawler, qr/^(?:False|NoMatch)$/, 'a request not sent on: its own value');
+like($next, qr/^x-cache: MISS\r$/m, 'a request not sent on: the first stored');
+
+# With the directives in the server block the first location has them, and the
+# values stay on the request.
+sub ask_on {
+	my $r = http(join("\n", 'GET /y HTTP/1.0', 'Host: sent-on-server',
+		'User-Agent: agent', @_) . "\n\n");
+	return join(' ', map { $r =~ /^x-$_: ([^\r\n]*)/m ? $1 : 'none' }
+		qw/here crawler cache/);
+}
+is(ask_on('X-Signed: Absent', 'X-Crawler: SENT'), "Absent [$crawler] MISS",
+	'directives in the server block: a response is stored');
+is(ask_on(), "Absent [$crawler] HIT",
+	'directives in the server block: the next is from the cache');
+is(ask_on($signature, $input, "Signature-Agent: $agent", 'X-Signed: Absent'),
+	'Unverified [True] BYPASS',
+	'directives in the server block: a signed request');
 
 ###############################################################################

@@ -330,6 +330,10 @@ giving three separate headers.
 
 Where a request comes with a header that a Device Detection match directive sets, that header is taken out of the request first. So the header holds the module's value and nothing else, here and in a request that NGINX passes on. Names that differ only in case, or in a hyphen for an underscore, count as the same.
 
+This goes for the whole server block. A header that a directive in the `http` block, the server block, or any of its locations sets is taken out in every location of that server block, also where no data file is set. When NGINX sends a request on to another location, a header of the same name that another module has set is taken out too. A request that NGINX answers before its first phase, such as one it refuses with a 400 and no `error_page`, keeps its headers. The variable of a header that NGINX handles itself, such as `$http_x_forwarded_for`, isn't covered. A directive that sets a header device detection reads, such as `Sec-CH-UA-Platform`, takes that header out before the match, so give the header another name.
+
+The Device Detection module sets its headers once for a request, in the first location NGINX chooses for it. They stay on the request when NGINX sends it on to another location, and the directives of that location set nothing. So for a location that is reached that way, such as one that `try_files` names, put the directive in the server block. Where a `rewrite` in the server block changes the URI, the module sets no headers.
+
 Values returned by `51D_match_ipi` take the form `"value":weight` where the weight is a number between 0 and 1 indicating the confidence the engine has in the value. A property may return more than one weighted value separated by a pipe. The double quotes are escaped with a backslash when set in a header.
 
 ## Examples
