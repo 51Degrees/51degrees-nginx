@@ -79,13 +79,16 @@ plan(skip_all => 'no C compiler') if !$built;
 $t->write_file('page', '');
 {
 	local $ENV{LD_PRELOAD} = $library;
-	$t->plan(16)->run();
+	$t->plan(18)->run();
 }
 
 ###############################################################################
 
 my $first = 'sig1=("@authority" "signature-agent";key="agent1");' .
 	'created=1735689600;expires=4889289600;keyid="abc";tag="web-bot-auth"';
+
+# The status line of the last response.
+my $status;
 
 # Sends a signed request with more Signature-Input lines, and returns the
 # answer and IsCrawler.
@@ -95,6 +98,7 @@ sub ask {
 		'Signature: sig1=:AAAA:', @lines,
 		'Signature-Agent: agent1="https://signature-agent.example"') .
 		"\n\n") // '';
+	($status) = $r =~ /^([^\r\n]*)/;
 	my %values = $r =~ /^(x-[a-z]+): ([^\r\n]*)/mg;
 	return [@values{qw/x-answer x-crawler/}];
 }
@@ -172,7 +176,9 @@ my @sent = ('/', 'X-Answer: sent', (map { "X-Filler-$_: a" } 1 .. 40),
 is_deeply(ask(@sent), $WHOLE, 'a header of the name of a directive');
 # The list that takes the place of the request's headers has room for all 45 of
 # them. One is a pointer larger from NGINX 1.23.0.
-($got) = without($t, 45 * ($t->has_version('1.23.0') ? 56 : 48), @sent);
+($got, $failures) = without($t, 45 * ($t->has_version('1.23.0') ? 56 : 48), @sent);
 is_deeply($got, [undef, undef], 'no memory to take it out');
+like($status, qr/^HTTP\/1\.\d 500 /, 'and the request fails');
+is($failures, 1, 'and the log says so once');
 
 ###############################################################################

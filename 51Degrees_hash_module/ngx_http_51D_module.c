@@ -3171,8 +3171,8 @@ static bool is_same_variable(const ngx_str_t *a, const ngx_str_t *b) {
  * directive sets. The pointer to the name in lower case is enough to know one
  * the module has set. It points into the configuration, to the name in this
  * list, and every directive of the server block that sets the header shares
- * it. NGINX puts the names it reads in memory of the request or connection,
- * and a request keeps one configuration to its end.
+ * it. The names NGINX reads are in memory of the request or connection, or in
+ * NGINX itself, and a request keeps one configuration to its end.
  * @param names of the headers the directives set, in lower case.
  * @param header of the request.
  * @return true where it did.

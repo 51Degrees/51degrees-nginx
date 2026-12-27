@@ -46,6 +46,7 @@ my @ways = (
 	['error_page before the locations', 'ways', '/', 'Content-Length: x'],
 	['the same to a named location', 'bad', '/', 'Content-Length: x'],
 	['error_page for a long header', 'ways', '/', 'X-Long: ' . 'a' x 9000],
+	# NGINX has read no headers here, so this shows only what the page has.
 	['error_page for a long request line', 'ways', '/' . 'a' x 9000],
 	['return in the server block', 'returns', '/'],
 	['X-Accel-Redirect', 'ways', '/accel'],
@@ -53,6 +54,7 @@ my @ways = (
 
 my $t = Test::Nginx->new()->has(qw/http proxy rewrite ssi/);
 my $auth = $t->has_module('auth_request');
+my $realip = $t->has_module('realip');
 my $config = <<'EOF';
 
 daemon off;
@@ -95,6 +97,8 @@ http {
 	server {
 		listen       127.0.0.1:8080;
 		server_name  returns;
+
+		51D_match_ua x-in-way IsMobile;
 
 		error_page 404 @set;
 		return 404;
@@ -250,6 +254,33 @@ http {
 		}
 	}
 
+	# NGINX's real IP module reads its header in the first phase.
+	server {
+		listen       127.0.0.1:8080;
+		server_name  address;
+
+		%%REALIP%% set_real_ip_from 127.0.0.1;
+		%%REALIP%% real_ip_header x-in-way;
+
+		location / {
+			51D_match_ua x-in-way IsMobile;
+			add_header x-there "[$remote_addr]";
+			try_files /empty =404;
+		}
+	}
+	server {
+		listen       127.0.0.1:8080;
+		server_name  other-address;
+
+		%%REALIP%% set_real_ip_from 127.0.0.1;
+		%%REALIP%% real_ip_header x-in-way;
+
+		location / {
+			add_header x-there "[$remote_addr]";
+			try_files /empty =404;
+		}
+	}
+
 	# No directive of this server block or the main config sets x-in-way.
 	server {
 		listen       127.0.0.1:8080;
@@ -290,7 +321,8 @@ http {
 EOF
 
 $config =~ s/%%AUTH%%/$auth ? 'auth_request' : '#'/ge;
-$t->plan(23 + 3 * @sent + @ways)->write_file_expand('nginx.conf', $config);
+$config =~ s/%%REALIP%%/$realip ? '' : '#'/ge;
+$t->plan(25 + 3 * @sent + @ways)->write_file_expand('nginx.conf', $config);
 $t->write_file('page', 'there=' . join(' ', map {
 	"<!--#echo var=\"http_x_in_$_\" -->" } @names) . ';');
 $t->write_file('empty', '');
@@ -350,8 +382,10 @@ foreach my $case (@sent) {
 		"$name: and the other headers");
 }
 
-# The module sets its headers in the first location alone, so there is no value
-# where that has no directive for the header.
+# The module sets its headers when the request comes to its first location, so
+# there is no value where that has no directive for the header. Where NGINX
+# changes the request before that, as for a rewrite in the server block or the
+# error page of a return there, there is none whatever the directives are.
 foreach my $case (@ways) {
 	my ($name, @request) = @$case;
 	is(way(@request)->{'x-there'}, '[]', "$name: no value but the module's");
@@ -387,6 +421,15 @@ SKIP: {
 		'auth_request: no value but the module\'s');
 	is(way('ways', '/both-auth')->{'x-checked'}, '[False]',
 		'auth_request: the value stays');
+}
+
+SKIP: {
+	skip 'no realip module', 2 unless $realip;
+	my @lines = ('X-In-Way: 192.0.2.1');
+	is(values_in(http(request('address', '/', @lines)))->{'x-there'},
+		'[127.0.0.1]', 'realip: the header is taken out before it is read');
+	is(values_in(http(request('other-address', '/', @lines)))->{'x-there'},
+		'[192.0.2.1]', 'realip: another server block');
 }
 
 # A request that waits while NGINX reads its configuration again.

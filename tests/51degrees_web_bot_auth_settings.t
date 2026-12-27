@@ -106,11 +106,14 @@ my @used = (
 );
 
 # Configurations whose directives name only these properties. A data file with
-# no IsCrawler starts with each of them.
+# no IsCrawler starts with each of them. DeviceId describes the match, and is
+# not a property of the data file.
 my @only = (
 	['IsCrawler', 'True'],
 	['AgentSignature', 'Unverified'],
 	['AgentSignatureReason,IsCrawler', 'DirectoryUnavailable,True'],
+	['AgentSignature,DeviceId', qr/Unverified,[0-9-]+/],
+	['IsCrawler,DeviceId', qr/True,[0-9-]+/],
 );
 
 # The properties the javascript directives refuse, in both directives.
@@ -237,7 +240,7 @@ foreach my $case (@only) {
 	my ($properties, $expected) = @$case;
 	configure($t, '', $properties);
 	$t->run();
-	is(answer(-300, 300), $expected, "only $properties is named");
+	like(answer(-300, 300), qr/^$expected$/, "only $properties is named");
 	$t->stop();
 }
 

@@ -24,7 +24,7 @@ use Test::Nginx;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-my $t = Test::Nginx->new()->has(qw/http/)->plan(24)
+my $t = Test::Nginx->new()->has(qw/http/)->plan(27)
 	->write_file_expand('nginx.conf', <<'EOF');
 
 daemon off;
@@ -167,6 +167,14 @@ my @signed = ('Signature: sig1=:AAAA:',
 covers('an absolute request target with an empty port',
 	['GET http://target.example:/page HTTP/1.1', 'Host: a.b', $agentLine],
 	'"@authority"', 'target.example:', @agent);
+covers('an absolute request target with a host in capitals',
+	['GET http://TARGET.example/page HTTP/1.1', 'Host: a.b', $agentLine],
+	'"@authority"', 'target.example', @agent);
+covers('a request target with a fragment, which stays as it arrived',
+	['GET /page?a=b#c HTTP/1.1', 'Host: localhost', $agentLine],
+	'"@authority"', 'localhost', '"@path"', '/page', '"@query"', '?a=b#c', @agent);
+is(answer('OPTIONS * HTTP/1.1', 'Host: localhost', @signed), 400,
+	'NGINX refuses an asterisk as the request target');
 is(answer('GET http://user@target.example/page HTTP/1.1', 'Host: a.b', @signed),
 	400, 'NGINX refuses user information in the request target');
 
