@@ -46,7 +46,12 @@ else
 	CLEANTESTS := 0
 endif
 
-TESTS := tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_script_upstream.t
+TESTS := tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_script_upstream.t \
+	tests/51degrees_web_bot_auth.t tests/51degrees_web_bot_auth_http2.t \
+	tests/51degrees_web_bot_auth_http3.t tests/51degrees_web_bot_auth_tls.t \
+	tests/51degrees_web_bot_auth_settings.t tests/51degrees_web_bot_auth_request.t \
+	tests/51degrees_web_bot_auth_cache.t tests/51degrees_web_bot_auth_memory.t \
+	tests/51degrees_sent_headers.t
 
 # A test run writes a JUnit report to the file _51DEGREES_TEST_OUTPUT names.
 # Without it, the results go to the terminal. FIFTYONEDEGREES_TEST_OUTPUT,
@@ -74,13 +79,14 @@ $(eval $(_51DEGREES_API):;@:)
 ifneq (test,$(firstword $(MAKECMDGOALS)))
 	_51DEGREES_API := hash
 	# NGINX's configure adds -Wall, -Wextra and -Werror for gcc and clang. No
-	# warning is switched off here. A warning in the modules or the cxx sources
-	# they copy stops the build only when _51DEGREES_WARNINGS_AS_ERRORS is
-	# "true", as it is in 51Degrees' own builds. Otherwise -Wno-error keeps it a
-	# warning, so a newer compiler on a customer's machine cannot stop the build.
-	ARGS := -std=gnu11 -Wall
-ifneq (true,$(shell echo '$(_51DEGREES_WARNINGS_AS_ERRORS)' | tr A-Z a-z))
-	ARGS += -Wno-error
+	# warning is switched off here. -Wno-error keeps each one a warning, so a
+	# newer compiler cannot stop the build for one in NGINX's own sources. A
+	# warning in the modules or the cxx sources they copy stops the build only
+	# when _51DEGREES_WARNINGS_AS_ERRORS is "true", as it is in 51Degrees' own
+	# builds. The configure rule below gives -Werror to those sources alone.
+	ARGS := -std=gnu11 -Wall -Wno-error
+ifeq (true,$(shell echo '$(_51DEGREES_WARNINGS_AS_ERRORS)' | tr A-Z a-z))
+	MODULE_CC_FLAGS := -Werror
 endif
 endif
 
@@ -259,15 +265,17 @@ configure: build
 	--with-debug \
 	--sbin-path=$(CURDIR) \
 	--conf-path="nginx.conf" \
-	--with-http_sub_module
+	--with-http_sub_module \
+	--with-http_v2_module \
+	$(_51DEGREES_NGINX_ARGS)
 	# NGINX's configure has no setting for one module's compiler options, so
-	# the sanitizer build adds them to the rules it wrote for the modules'
-	# sources, which build objects under objs/addon, and stops if there are
-	# none.
-	if [ -n "$(MEM_MODULE_CC_FLAGS)" ]; then \
+	# -Werror and those of the sanitizer build are added to the rules it wrote
+	# for the modules' sources, which build objects under objs/addon. The build
+	# stops if there are none.
+	if [ -n "$(strip $(MODULE_CC_FLAGS) $(MEM_MODULE_CC_FLAGS))" ]; then \
 		cd $(CURDIR)/vendor/nginx-$(_51DEGREES_NGINX_VERSION) && \
-		sed -i '/^objs\/addon\//,/^$$/ s/\$$(CFLAGS)/$$(CFLAGS) $(MEM_MODULE_CC_FLAGS)/' objs/Makefile && \
-		grep -q -F -e '$(MEM_MODULE_CC_FLAGS)' objs/Makefile || \
+		sed -i '/^objs\/addon\//,/^$$/ s/\$$(CFLAGS)/$$(CFLAGS) $(strip $(MODULE_CC_FLAGS) $(MEM_MODULE_CC_FLAGS))/' objs/Makefile && \
+		grep -q -F -e '$$(CFLAGS) $(strip $(MODULE_CC_FLAGS) $(MEM_MODULE_CC_FLAGS))' objs/Makefile || \
 		{ echo "objs/Makefile has no rule for the modules' sources."; exit 1; }; \
 	fi
 
@@ -277,10 +285,12 @@ configure-no-module: clean
 	./configure \
 	--prefix=$(CURDIR)/build \
 	--with-compat \
+	--with-cc-opt="-Wno-error" \
 	--with-debug \
 	--sbin-path=$(CURDIR) \
 	--conf-path="nginx.conf" \
-	--with-http_sub_module
+	--with-http_sub_module \
+	--with-http_v2_module
 
 .PHONY: data-file-dd data-file-ipi
 

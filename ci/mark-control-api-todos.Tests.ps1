@@ -131,10 +131,26 @@ Describe 'mark-control-api-todos.ps1' {
             Should -Throw '*There is no*none.t*'
     }
 
-    It 'is given the NGINX Plus version by run-unit-tests.ps1 before the full suite runs' {
-        $text = Get-Content -Raw (Join-Path $PSScriptRoot 'run-unit-tests.ps1')
-        $text | Should -Match '\[string\]\$NginxPlusVersion'
-        $text | Should -Match 'mark-control-api-todos\.ps1 -Path tests/nginx-tests/control_api\.t -NginxPlusVersion \$NginxPlusVersion'
-        $text.IndexOf('mark-control-api-todos.ps1') | Should -BeLessThan $text.IndexOf('make test-full')
+    It 'is given the NGINX Plus version by run-unit-tests.ps1 before the full suite runs on NGINX Plus' {
+        # The commands the script calls, in order, as PowerShell reads them. A
+        # comment is not one.
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot 'run-unit-tests.ps1'), [ref]$null, [ref]$null)
+        $tree.ParamBlock.Parameters.Name.VariablePath.UserPath | Should -Contain 'NginxPlusVersion'
+        $commands = @($tree.FindAll(
+            { $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            Sort-Object { $_.Extent.StartOffset })
+        # The commit of NGINX Plus is checked out before, as that puts back
+        # every file of the suite.
+        $order = foreach ($start in @(
+            'git -C tests/nginx-tests reset --hard $plusCommit'
+            '& $PSScriptRoot/mark-control-api-todos.ps1 -Path tests/nginx-tests/control_api.t -NginxPlusVersion $NginxPlusVersion'
+            'prove --formatter '
+        )) {
+            $found = @($commands | Where-Object { $_.Extent.Text.StartsWith($start) })
+            $found.Count | Should -Be 1 -Because "the script calls '$start' once"
+            $commands.IndexOf($found[0])
+        }
+        $order | Should -Be ($order | Sort-Object)
     }
 }

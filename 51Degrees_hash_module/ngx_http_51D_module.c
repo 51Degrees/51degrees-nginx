@@ -28,6 +28,7 @@
 #include <ngx_string.h>
 #include <inttypes.h>
 #include "src/hash/hash.h"
+#include "src/webbotauth.h"
 #undef MAP_TYPE
 #include "src/hash/fiftyone.h"
 
@@ -112,6 +113,12 @@
 #define FIFTYONE_DEGREES_CONFIG_LEVELS 3
 
 /**
+ * What NGINX prints after the name of a Web Bot Auth directive whose period
+ * the C library does not take.
+ */
+#define NGX_HTTP_51D_PERIOD_MESSAGE "must be no longer than 365 days"
+
+/**
  * Global module declaration.
  */
 ngx_module_t ngx_http_51D_module;
@@ -121,6 +128,10 @@ ngx_module_t ngx_http_51D_module;
  * Forward declaration of #ngx_http_51D_create_main_conf.
  */
 static void *ngx_http_51D_create_main_conf(ngx_conf_t *cf);
+/**
+ * Forward declaration of #ngx_http_51D_init_main_conf.
+ */
+static char *ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf);
 /**
  * Forward declaration of #ngx_http_51D_create_srv_conf.
  */
@@ -167,12 +178,26 @@ static char *ngx_http_51D_set_srv(ngx_conf_t* cf, ngx_command_t *cmd, void *conf
  * Forward declaration of #ngx_http_51D_set_main.
  */
 static char *ngx_http_51D_set_main(ngx_conf_t* cf, ngx_command_t *cmd, void *conf);
+/**
+ * Forward declaration of #ngx_http_51D_check_clock_skew.
+ */
+static char *ngx_http_51D_check_clock_skew(
+	ngx_conf_t *cf, void *post, void *data);
+/**
+ * Forward declaration of #ngx_http_51D_check_max_lifetime.
+ */
+static char *ngx_http_51D_check_max_lifetime(
+	ngx_conf_t *cf, void *post, void *data);
 
 // Request handler declaration.
 /**
  * Forward declaration of #ngx_http_51D_handler.
  */
 static ngx_int_t ngx_http_51D_handler(ngx_http_request_t *r);
+/**
+ * Forward declaration of #ngx_http_51D_sent_headers_handler.
+ */
+static ngx_int_t ngx_http_51D_sent_headers_handler(ngx_http_request_t *r);
 /**
  * Forward declaration of #ngx_http_51D_header_filter.
  */
@@ -257,6 +282,11 @@ enum ngx_http_51D_multi_mode_masks {
 
 static const char * const NGX_HTTP_51D_HEADER_PREFIX_CLIENT_HINT = "Sec-CH-UA-";
 static const char * const NGX_HTTP_51D_HEADER_USER_AGENT = "User-Agent";
+static const char * const NGX_HTTP_51D_HEADER_SIGNATURE = "Signature";
+static const char * const NGX_HTTP_51D_HEADER_SIGNATURE_INPUT =
+	"Signature-Input";
+static const char * const NGX_HTTP_51D_HEADER_SIGNATURE_AGENT =
+	"Signature-Agent";
 
 /**
  * Structure containing details of a specific header to be set as per the
@@ -345,6 +375,33 @@ typedef struct {
                                                        directive is set to on,
                                                        requiring all data file
                                                        properties. */
+	time_t signatureClockSkew;                    /**< Seconds allowed on a Web
+                                                       Bot Auth signature's
+                                                       created and expires. */
+	time_t signatureMaxLifetime;                  /**< Longest time in seconds
+                                                       from created to expires,
+                                                       or 0 for no limit. */
+	ngx_flag_t signatureOlderAgent;               /**< Whether the older form
+                                                       of the Signature-Agent
+                                                       header is read. */
+	fiftyoneDegreesWebBotAuthOptions signatureOptions; /**< The three
+                                                       settings above, as the
+                                                       C library takes them. */
+	fiftyoneDegreesWebBotAuthResult noSignature;  /**< The answer for every
+                                                       request with neither
+                                                       signature header. */
+	fiftyoneDegreesWebBotAuthResult noMemory;     /**< The answer where memory
+                                                       runs out before the
+                                                       C library can read the
+                                                       signature headers. */
+	ngx_uint_t signatureNamed;                    /**< Whether a directive names
+                                                       a property that the
+                                                       signature headers can
+                                                       give without the data
+                                                       file having it. */
+	ngx_uint_t dataPropertyNamed;                 /**< Whether a directive names
+                                                       a property that only the
+                                                       data file can have. */
 	ngx_http_51D_match_conf_t matchConf;          /**< The match to carry out in
 	                                                   this block's locations. */
 	ngx_shm_zone_t *shmZone;                      /**< The shared memory zone
@@ -361,18 +418,33 @@ typedef struct {
 typedef struct {
 	ngx_http_51D_match_conf_t matchConf; /**< The match to carry out in this
 	                                        server's locations. */
+	ngx_array_t *headerNames;            /**< The names in lower case, each an
+	                                        ngx_str_t, of the headers that the
+	                                        match directives of this server set,
+	                                        its locations and the main config
+	                                        included. NULL where there are
+	                                        none. */
 } ngx_http_51D_srv_conf_t;
 
 /**
- * The body a 51D_get_javascript_* location serves for one request. The
- * header filter reads it from the request's own match into the request's
- * pool, and the body filter sends it once, in place of any body the
- * content handler or an upstream gives.
+ * What the module holds for one request.
+ *
+ * The body is what a 51D_get_javascript_* location serves. The header filter
+ * reads it from the request's own match into the request's pool, and the body
+ * filter sends it once, in place of any body the content handler or an
+ * upstream gives.
+ *
+ * The signature is what the Web Bot Auth headers say. It is held by the main
+ * request, so every match and property of the request shares one reading.
  */
 typedef struct {
 	ngx_str_t body; /**< The value, or the not available script. */
+	ngx_flag_t hasBody; /**< Whether the body has been set. */
 	ngx_flag_t sent; /**< Whether the body has been sent. */
-} ngx_http_51D_body_ctx_t;
+	ngx_flag_t signatureRead; /**< Whether the signature has been set. */
+	fiftyoneDegreesWebBotAuthResult signature; /**< Its text is part of the
+	                                                request's headers. */
+} ngx_http_51D_ctx_t;
 
 
 /**
@@ -570,6 +642,27 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 
 	*h = ngx_http_51D_handler;
 
+	// set a handler at post read and server rewrite phases to take out the
+	// headers that came with the request and that the module sets. NGINX runs
+	// the handlers of a phase from the last one added, and its own modules add
+	// theirs before a module built with it or loaded.
+	static const ngx_uint_t phases[] = {
+		NGX_HTTP_POST_READ_PHASE, NGX_HTTP_SERVER_REWRITE_PHASE };
+	ngx_uint_t i;
+	for (i = 0; i < sizeof(phases) / sizeof(phases[0]); i++) {
+		h = ngx_array_push(&cmcf->phases[phases[i]].handlers);
+		if (h == NULL) {
+			ngx_conf_log_error(
+				NGX_LOG_ERR,
+				cf,
+				0,
+				"51Degrees failed to get a handler entry.");
+			return NGX_ERROR;
+		}
+
+		*h = ngx_http_51D_sent_headers_handler;
+	}
+
 	// set handler for response header and body
 	ngx_http_next_header_filter = ngx_http_top_header_filter;
 	ngx_http_top_header_filter = ngx_http_51D_header_filter;
@@ -621,6 +714,21 @@ ngx_http_51D_post_conf(ngx_conf_t *cf)
 		&properties,
 		(const char *)fdmcf->dataFile.data,
 		exception);
+	if (EXCEPTION_CHECK(REQ_PROP_NOT_PRESENT) &&
+		fdmcf->signatureNamed &&
+		fdmcf->dataPropertyNamed == 0) {
+		// The data file has none of the properties named, but the signature
+		// headers give every one of them. So this is the same as naming no
+		// property of the data file, which initialises them all.
+		fdmcf->properties[0] = '\0';
+		properties = get_properties_hash(fdmcf);
+		EXCEPTION_CLEAR
+		size = fiftyoneDegreesHashSizeManagerFromFile(
+			&config,
+			&properties,
+			(const char *)fdmcf->dataFile.data,
+			exception);
+	}
 	// The size is compared as a size_t, because a data set of 2 GB or more
 	// does not fit an int.
 	if (size == 0 || EXCEPTION_FAILED) {
@@ -707,9 +815,109 @@ ngx_http_51D_create_main_conf(ngx_conf_t *cf)
 	conf->setRespHeader = NULL;
 	conf->valueSeparator = (ngx_str_t)ngx_null_string;
 	conf->respHeadersEnabled = 0;
+	conf->signatureClockSkew = NGX_CONF_UNSET;
+	conf->signatureMaxLifetime = NGX_CONF_UNSET;
+	conf->signatureOlderAgent = NGX_CONF_UNSET;
+	conf->signatureNamed = 0;
+	conf->dataPropertyNamed = 0;
 		
 	ngx_http_51D_init_match_conf(&conf->matchConf);
     return conf;
+}
+
+/**
+ * Initialise main config. Gives each Web Bot Auth setting that no directive
+ * set the C library's default, and makes the answers for a request with no
+ * signature headers and for one whose headers there is no memory to read,
+ * which are the same for every such request.
+ * @param cf nginx config.
+ * @param conf the module main config.
+ * @return char* nginx conf status.
+ */
+static char *
+ngx_http_51D_init_main_conf(ngx_conf_t *cf, void *conf)
+{
+	ngx_http_51D_main_conf_t *fdmcf = conf;
+	const fiftyoneDegreesWebBotAuthOptions *defaults =
+		&fiftyoneDegreesWebBotAuthDefaultOptions;
+	fiftyoneDegreesWebBotAuthRequest request;
+
+	ngx_conf_init_value(
+		fdmcf->signatureClockSkew, (time_t)defaults->clockSkewSeconds);
+	ngx_conf_init_value(
+		fdmcf->signatureMaxLifetime, (time_t)defaults->maxLifetimeSeconds);
+	ngx_conf_init_value(
+		fdmcf->signatureOlderAgent, defaults->allowOlderSignatureAgent);
+	fdmcf->signatureOptions.clockSkewSeconds = fdmcf->signatureClockSkew;
+	fdmcf->signatureOptions.maxLifetimeSeconds = fdmcf->signatureMaxLifetime;
+	fdmcf->signatureOptions.allowOlderSignatureAgent =
+		fdmcf->signatureOlderAgent != 0;
+
+	EXCEPTION_CREATE
+	ngx_memzero(&request, sizeof(request));
+	fiftyoneDegreesWebBotAuthEvaluate(
+		&request,
+		&fdmcf->signatureOptions,
+		0,
+		&fdmcf->noSignature,
+		exception);
+	if (EXCEPTION_FAILED) {
+		report_status(
+			cf->cycle->log,
+			exception->status,
+			(const char *)fdmcf->dataFile.data);
+		return NGX_CONF_ERROR;
+	}
+
+	// The same answer the C library gives where it runs out of memory itself.
+	fiftyoneDegreesWebBotAuthResult *noMemory = &fdmcf->noMemory;
+	*noMemory = fdmcf->noSignature;
+	noMemory->reason =
+		FIFTYONE_DEGREES_WEB_BOT_AUTH_REASON_DIRECTORY_UNAVAILABLE;
+	noMemory->status =
+		fiftyoneDegreesWebBotAuthReasonGetStatus(noMemory->reason);
+	noMemory->agent.noValue = noMemory->keyId.noValue =
+		noMemory->algorithm.noValue = noMemory->nonce.noValue =
+		noMemory->created.noValue = noMemory->expires.noValue =
+		FIFTYONE_DEGREES_WEB_BOT_AUTH_NO_VALUE_NOT_CARRIED;
+	return NGX_CONF_OK;
+}
+
+/**
+ * Check a clock skew a directive has just set. NGINX has already refused a
+ * negative one and one it cannot read.
+ * @param cf nginx config.
+ * @param post not used.
+ * @param data the period, as a time_t in seconds.
+ * @return NGX_CONF_OK, or the message NGINX prints after the directive's
+ * name, and before the file and line, when it stops.
+ */
+static char *
+ngx_http_51D_check_clock_skew(ngx_conf_t *cf, void *post, void *data)
+{
+	fiftyoneDegreesWebBotAuthOptions options =
+		fiftyoneDegreesWebBotAuthDefaultOptions;
+	options.clockSkewSeconds = *(time_t *)data;
+	return fiftyoneDegreesWebBotAuthOptionsCheck(&options) ?
+		NGX_CONF_OK : NGX_HTTP_51D_PERIOD_MESSAGE;
+}
+
+/**
+ * Check a longest lifetime a directive has just set, as
+ * ngx_http_51D_check_clock_skew does a clock skew.
+ * @param cf nginx config.
+ * @param post not used.
+ * @param data the period, as a time_t in seconds.
+ * @return NGX_CONF_OK, or the message NGINX prints.
+ */
+static char *
+ngx_http_51D_check_max_lifetime(ngx_conf_t *cf, void *post, void *data)
+{
+	fiftyoneDegreesWebBotAuthOptions options =
+		fiftyoneDegreesWebBotAuthDefaultOptions;
+	options.maxLifetimeSeconds = *(time_t *)data;
+	return fiftyoneDegreesWebBotAuthOptionsCheck(&options) ?
+		NGX_CONF_OK : NGX_HTTP_51D_PERIOD_MESSAGE;
 }
 
 /**
@@ -745,6 +953,7 @@ ngx_http_51D_create_srv_conf(ngx_conf_t *cf)
 		return NULL;
 	}
 	ngx_http_51D_init_match_conf(&conf->matchConf);
+	conf->headerNames = NULL;
 	return conf;
 }
 
@@ -769,13 +978,31 @@ ngx_http_51D_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
 
 /**
  * Merge server config. Either gets the value of count that is set, or sets
- * to the default of 0.
+ * to the default of 0. Adds the names of the headers that the main config's
+ * directives set to the server's own.
  */
 static char *
 ngx_http_51D_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
 {
 	ngx_http_51D_srv_conf_t  *prev = parent;
 	ngx_http_51D_srv_conf_t  *conf = child;
+	ngx_str_t *names;
+
+	if (conf->headerNames == NULL) {
+		conf->headerNames = prev->headerNames;
+	}
+	else if (prev->headerNames != NULL) {
+		// A name in both is kept twice, as each set of directives has its own.
+		names = ngx_array_push_n(conf->headerNames, prev->headerNames->nelts);
+		if (names == NULL) {
+			report_insufficient_memory_status(cf->log);
+			return NGX_CONF_ERROR;
+		}
+		ngx_memcpy(
+			names,
+			prev->headerNames->elts,
+			prev->headerNames->nelts * sizeof(ngx_str_t));
+	}
 
 	ngx_conf_merge_uint_value(
 		conf->matchConf.headerCount, prev->matchConf.headerCount, 0);
@@ -1024,6 +1251,16 @@ static ngx_conf_enum_t ngx_http_51D_performance_profiles[] = {
 };
 
 /**
+ * The check of each Web Bot Auth period, made when its directive is read.
+ */
+static ngx_conf_post_t ngx_http_51D_clock_skew_post = {
+	ngx_http_51D_check_clock_skew
+};
+static ngx_conf_post_t ngx_http_51D_max_lifetime_post = {
+	ngx_http_51D_check_max_lifetime
+};
+
+/**
  * Definitions of functions which can be called from the config file.
  * --51D_match_single takes two string arguments, the name of the header
  * to be set and a comma separated list of properties to be returned. The thrid
@@ -1070,6 +1307,13 @@ static ngx_conf_enum_t ngx_http_51D_performance_profiles[] = {
  * 51Degrees data file. Is called within server block.
  * --51D_value_separator takes one string argument, the separator of the
  * values being returned.
+ * --51D_web_bot_auth_clock_skew takes one time argument, the tolerance on the
+ * created and expires times of a Web Bot Auth signature.
+ * --51D_web_bot_auth_max_lifetime takes one time argument, the longest time
+ * from created to expires, or 0 for no limit.
+ * --51D_web_bot_auth_older_signature_agent takes one enum argument, "on" or
+ * "off", which specifies whether a Signature-Agent header that is one quoted
+ * string, as earlier drafts had it, is read.
  */
 static ngx_command_t  ngx_http_51D_commands[] = {
 
@@ -1248,6 +1492,27 @@ static ngx_command_t  ngx_http_51D_commands[] = {
 	offsetof(ngx_http_51D_main_conf_t, valueSeparator),
 	NULL },
 
+	{ ngx_string("51D_web_bot_auth_clock_skew"),
+	NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+	ngx_conf_set_sec_slot,
+	NGX_HTTP_MAIN_CONF_OFFSET,
+	offsetof(ngx_http_51D_main_conf_t, signatureClockSkew),
+	&ngx_http_51D_clock_skew_post },
+
+	{ ngx_string("51D_web_bot_auth_max_lifetime"),
+	NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+	ngx_conf_set_sec_slot,
+	NGX_HTTP_MAIN_CONF_OFFSET,
+	offsetof(ngx_http_51D_main_conf_t, signatureMaxLifetime),
+	&ngx_http_51D_max_lifetime_post },
+
+	{ ngx_string("51D_web_bot_auth_older_signature_agent"),
+	NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+	ngx_conf_set_flag_slot,
+	NGX_HTTP_MAIN_CONF_OFFSET,
+	offsetof(ngx_http_51D_main_conf_t, signatureOlderAgent),
+	NULL },
+
 	ngx_null_command
 };
 
@@ -1259,7 +1524,7 @@ static ngx_http_module_t ngx_http_51D_module_ctx = {
 	ngx_http_51D_post_conf,        /* postconfiguration */
 
 	ngx_http_51D_create_main_conf, /* create main configuration */
-	NULL,                          /* init main configuration */
+	ngx_http_51D_init_main_conf,   /* init main configuration */
 
 	ngx_http_51D_create_srv_conf,  /* create server configuration */
 	ngx_http_51D_merge_srv_conf,   /* merge server configuration */
@@ -1489,8 +1754,11 @@ ngx_http_51D_init_process(ngx_cycle_t *cycle)
 	}
 	fdmcf = ngx_http_cycle_get_module_main_conf(cycle, ngx_http_51D_module);
 	DataSetHash *dataSet = (DataSetHash *)DataSetGet(fdmcf->resourceManager);
+	// One override value more than the data file's overridable properties,
+	// for IsCrawler where a request carries a Web Bot Auth signature.
 	ngx_uint_t overridesCount =
-		dataSet->b.b.overridable != NULL ? dataSet->b.b.overridable->count : 0;
+		(dataSet->b.b.overridable != NULL ?
+			dataSet->b.b.overridable->count : 0) + 1;
 	
 	// There can only be one result per unique header, so the max number of results
 	// is the number of unique headers.
@@ -1916,6 +2184,364 @@ add_override_evidence_from_cookie_and_query(
 	}
 }
 
+/**
+ * Get a header line's value without the spaces and tabs around it, which
+ * RFC 9110 section 5.5 says are not part of a field value. NGINX removes
+ * the spaces but keeps a tab.
+ * @param line the header line's value.
+ * @param trimmed the value without the spaces and tabs around it.
+ */
+static void trim_header_value(ngx_str_t *line, ngx_str_t *trimmed) {
+	u_char *start = line->data, *end = line->data + line->len;
+	while (start < end && (*start == ' ' || *start == '\t')) {
+		start++;
+	}
+	while (end > start && (*(end - 1) == ' ' || *(end - 1) == '\t')) {
+		end--;
+	}
+	trimmed->data = start;
+	trimmed->len = (size_t)(end - start);
+}
+
+/**
+ * A place in a request's list of headers.
+ */
+typedef struct {
+	ngx_list_part_t *part; /**< The part of the list being read. */
+	ngx_uint_t index; /**< The next header in the part. */
+} ngx_http_51D_header_place_t;
+
+/**
+ * Get the next line of a request header.
+ * @param place where to read from, moved past the line.
+ * @param name the header name, matched without regard to case.
+ * @param nameLength the number of characters in the name.
+ * @param line set to the line's value without the spaces and tabs around it.
+ * @return true where there is such a line.
+ */
+static bool next_header_line(
+	ngx_http_51D_header_place_t *place,
+	const char *name,
+	size_t nameLength,
+	ngx_str_t *line) {
+	ngx_table_elt_t *h;
+	while (place->part != NULL) {
+		if (place->index >= place->part->nelts) {
+			place->part = place->part->next;
+			place->index = 0;
+			continue;
+		}
+		h = (ngx_table_elt_t *)place->part->elts + place->index++;
+		if (h->key.len == nameLength &&
+			ngx_strncasecmp(h->key.data, (u_char *)name, nameLength) == 0) {
+			trim_header_value(&h->value, line);
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Get the value of a request header. The lines of a header sent on more than
+ * one are one value, joined with a comma and a space in the order they came,
+ * as RFC 9110 section 5.3 says. Each line is taken without the spaces and tabs
+ * around it. An empty line keeps its comma, as section 5.2 says, and a value
+ * with a leading, trailing, or double comma can't be read, by RFC 9651 section
+ * 4.2.2.
+ * @param r the HTTP request.
+ * @param name the header name, matched without regard to case.
+ * @param field set to the value, which is part of the request's header or from
+ * its pool. Its text is NULL where the request has no such header, or has one
+ * line of it with no value, as RFC 9651 section 3.2 gives an empty Dictionary
+ * no header at all.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t get_header_lines(
+	ngx_http_request_t *r,
+	const char *name,
+	fiftyoneDegreesWebBotAuthField *field) {
+	const ngx_http_51D_header_place_t first = {
+		&r->headers_in.headers.part, 0 };
+	ngx_http_51D_header_place_t place = first;
+	const size_t nameLength = ngx_strlen(name);
+	ngx_str_t line;
+	size_t length = 0;
+	ngx_uint_t lines = 0;
+	u_char *p;
+
+	// Measure the lines. Nearly every header has one, which needs no copy.
+	while (next_header_line(&place, name, nameLength, &line)) {
+		length += line.len + (lines > 0 ? 2 : 0);
+		lines++;
+		if (lines == 1) {
+			field->text = (const char *)line.data;
+		}
+	}
+	field->length = length;
+	if (length == 0) {
+		field->text = NULL;
+	}
+	if (lines <= 1) {
+		return NGX_OK;
+	}
+
+	p = (u_char *)ngx_pnalloc(r->pool, length);
+	if (p == NULL) {
+		return report_insufficient_memory_status(r->connection->log);
+	}
+	field->text = (const char *)p;
+	place = first;
+	for (lines = 0;
+		next_header_line(&place, name, nameLength, &line);
+		lines++) {
+		if (lines > 0) {
+			*p++ = ',';
+			*p++ = ' ';
+		}
+		p = ngx_cpymem(p, line.data, line.len);
+	}
+	return NGX_OK;
+}
+
+/**
+ * Get the parts of the request line that a signature can cover, byte for byte
+ * as they arrived. NGINX's own method, path and arguments are not used,
+ * because a rewrite, a redirect inside NGINX or an error page changes them.
+ * @param r the HTTP request.
+ * @param request to set the method, path and query of.
+ */
+static void get_request_line(
+	ngx_http_request_t *r,
+	fiftyoneDegreesWebBotAuthRequest *request) {
+	u_char *start = r->request_line.data;
+	u_char *end = start + r->request_line.len;
+	u_char *mark = ngx_strlchr(start, end, ' ');
+	if (mark != NULL) {
+		request->method.text = (const char *)start;
+		request->method.length = (size_t)(mark - start);
+	}
+
+	start = r->unparsed_uri.data;
+	end = start + r->unparsed_uri.len;
+	mark = ngx_strlchr(start, end, '?');
+	request->path.text = (const char *)start;
+	request->path.length = (size_t)((mark != NULL ? mark : end) - start);
+	// A request with no query has an empty one, as the Pipeline
+	// specification's server.request-query is.
+	request->query.text = (const char *)(mark != NULL ? mark + 1 : end);
+	request->query.length = mark != NULL ? (size_t)(end - mark - 1) : 0;
+}
+
+/**
+ * Get the host and the scheme the request arrived with. Where the request
+ * target has a host, being an absolute one or the :authority of HTTP/2 and
+ * HTTP/3, that is the host and the Host header is not used, as RFC 9421
+ * section 2.2.3 and RFC 9112 section 3.2.2 say. The scheme is that of the
+ * connection to this server, and never one a forwarded header gives.
+ * @param r the HTTP request.
+ * @param request to set the host and protocol of.
+ */
+static void get_host_and_protocol(
+	ngx_http_request_t *r,
+	fiftyoneDegreesWebBotAuthRequest *request) {
+	static const char http[] = "http";
+	u_char *end;
+	if (r->host_start != NULL) {
+		if (r->http_version >= NGX_HTTP_VERSION_20) {
+			end = r->host_end;
+		}
+		else {
+			// Whether host_end is before or after a port depends on the
+			// version of NGINX, so look for what ends the host and port.
+			u_char *last = r->request_line.data + r->request_line.len;
+			for (end = r->host_start;
+				end < last && *end != '/' && *end != '?' && *end != ' ';
+				end++) {
+			}
+		}
+		request->host.text = (const char *)r->host_start;
+		request->host.length = (size_t)(end - r->host_start);
+	}
+	else if (r->headers_in.host != NULL) {
+		request->host.text = (const char *)r->headers_in.host->value.data;
+		request->host.length = r->headers_in.host->value.len;
+	}
+	request->protocol.text = http;
+	request->protocol.length = sizeof(http) - 1;
+#if (NGX_SSL || NGX_COMPAT)
+	// A build with neither has no TLS, and its connections have no ssl member.
+	if (r->connection->ssl != NULL) {
+		static const char https[] = "https";
+		request->protocol.text = https;
+		request->protocol.length = sizeof(https) - 1;
+	}
+#endif
+}
+
+/**
+ * Get what the module holds for a request, making it where there is none.
+ * @param r the HTTP request.
+ * @return the context, or NULL where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_http_51D_ctx_t *get_ctx(ngx_http_request_t *r) {
+	ngx_http_51D_ctx_t *ctx =
+		ngx_http_get_module_ctx(r, ngx_http_51D_module);
+	if (ctx == NULL) {
+		ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_51D_ctx_t));
+		if (ctx == NULL) {
+			report_insufficient_memory_status(r->connection->log);
+			return NULL;
+		}
+		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
+	}
+	return ctx;
+}
+
+/**
+ * Get the answer for a request whose signature headers there is no memory to
+ * read, and say so in the debug log.
+ * @param fdmcf module main config.
+ * @param r the HTTP request.
+ * @return the answer.
+ */
+static const fiftyoneDegreesWebBotAuthResult *get_no_memory_signature(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r) {
+	ngx_log_debug2(
+		NGX_LOG_DEBUG_HTTP,
+		r->connection->log,
+		0,
+		"51Degrees had no memory to read the signature headers: %s, %s",
+		fiftyoneDegreesWebBotAuthStatusGetText(fdmcf->noMemory.status),
+		fiftyoneDegreesWebBotAuthReasonGetText(fdmcf->noMemory.reason));
+	return &fdmcf->noMemory;
+}
+
+/**
+ * Get what the request's headers say about its Web Bot Auth signature. The
+ * headers are read once for a request, however many matches and properties
+ * need the answer. NGINX clears the contexts of modules when it redirects a
+ * request internally, such as to an error page, so they are read again after
+ * that, with the same text. No signature is verified and no key directory is
+ * fetched. Where memory runs out the answer is Unverified with the reason
+ * DirectoryUnavailable, which is held too. Only where there is no memory to
+ * hold an answer does the next match or property try again.
+ * @param fdmcf module main config.
+ * @param r the HTTP request.
+ * @return the answer, which is never NULL.
+ */
+static const fiftyoneDegreesWebBotAuthResult *get_signature(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r) {
+	fiftyoneDegreesWebBotAuthRequest request;
+	ngx_http_51D_ctx_t *ctx;
+
+	// A subrequest has the headers of the request it is made for.
+	r = r->main;
+	ctx = ngx_http_get_module_ctx(r, ngx_http_51D_module);
+	if (ctx != NULL && ctx->signatureRead) {
+		return &ctx->signature;
+	}
+
+	// Nearly every request has neither header, so look for them before
+	// anything is allocated.
+	if (search_headers_in(
+			r,
+			(u_char *)NGX_HTTP_51D_HEADER_SIGNATURE,
+			ngx_strlen(NGX_HTTP_51D_HEADER_SIGNATURE)) == NULL &&
+		search_headers_in(
+			r,
+			(u_char *)NGX_HTTP_51D_HEADER_SIGNATURE_INPUT,
+			ngx_strlen(NGX_HTTP_51D_HEADER_SIGNATURE_INPUT)) == NULL) {
+		return &fdmcf->noSignature;
+	}
+
+	ctx = get_ctx(r);
+	if (ctx == NULL) {
+		return get_no_memory_signature(fdmcf, r);
+	}
+	ngx_memzero(&request, sizeof(request));
+	if (get_header_lines(
+			r, NGX_HTTP_51D_HEADER_SIGNATURE, &request.signature) != NGX_OK ||
+		get_header_lines(
+			r,
+			NGX_HTTP_51D_HEADER_SIGNATURE_INPUT,
+			&request.signatureInput) != NGX_OK ||
+		get_header_lines(
+			r,
+			NGX_HTTP_51D_HEADER_SIGNATURE_AGENT,
+			&request.signatureAgent) != NGX_OK) {
+		ctx->signature = *get_no_memory_signature(fdmcf, r);
+		ctx->signatureRead = 1;
+		return &ctx->signature;
+	}
+	if (request.signature.text == NULL && request.signatureInput.text == NULL) {
+		// Those the request has are empty, so it is one with neither.
+		ctx->signature = fdmcf->noSignature;
+		ctx->signatureRead = 1;
+		return &ctx->signature;
+	}
+	get_host_and_protocol(r, &request);
+	get_request_line(r, &request);
+
+	EXCEPTION_CREATE
+	fiftyoneDegreesWebBotAuthEvaluate(
+		&request,
+		&fdmcf->signatureOptions,
+		(int64_t)ngx_time(),
+		&ctx->signature,
+		exception);
+	if (EXCEPTION_FAILED) {
+		report_status(
+			r->connection->log,
+			exception->status,
+			(const char *)fdmcf->dataFile.data);
+	}
+	ngx_log_debug2(
+		NGX_LOG_DEBUG_HTTP,
+		r->connection->log,
+		0,
+		"51Degrees read the signature headers: %s, %s",
+		fiftyoneDegreesWebBotAuthStatusGetText(ctx->signature.status),
+		fiftyoneDegreesWebBotAuthReasonGetText(ctx->signature.reason));
+	ctx->signatureRead = 1;
+	return &ctx->signature;
+}
+
+/**
+ * Set IsCrawler to True in the results where the request carries a Web Bot
+ * Auth signature, being a Signature and a Signature-Input header with a
+ * signature tagged web-bot-auth, as section 5.2 of
+ * draft-ietf-webbotauth-httpsig-protocol-01 has it. An agent that signs its
+ * request says it is one, whatever its User-Agent says. The check reads the
+ * headers and does not verify the signature. Other requests keep the value
+ * device detection gave.
+ * @param fdmcf module main config.
+ * @param r the HTTP request.
+ * @param results the results of the match just made for the request.
+ */
+static void set_is_crawler_from_signature(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r,
+	ResultsHash *results) {
+	const fiftyoneDegreesWebBotAuthResult *signature =
+		get_signature(fdmcf, r);
+	if (signature->carriesSignature == false) {
+		return;
+	}
+
+	EXCEPTION_CREATE
+	fiftyoneDegreesWebBotAuthSetIsCrawler(&results->b, exception);
+	if (EXCEPTION_FAILED) {
+		report_status(
+			r->connection->log,
+			exception->status,
+			(const char *)fdmcf->dataFile.data);
+	}
+}
+
 static int is_header_allowed_for_UA_UACH_mode(const char * const headerName) {
 	// strip '\0' at the end
 	static const size_t client_hint_prefix_length = sizeof(NGX_HTTP_51D_HEADER_PREFIX_CLIENT_HINT) - 1;
@@ -2070,6 +2696,7 @@ static ngx_uint_t ngx_http_51D_get_match(
 				exception->status,
 				(const char *)fdmcf->dataFile.data);
 		}
+		set_is_crawler_from_signature(fdmcf, r, results);
 	}
 	else if (multi & ngx_http_51D_multi_mode_mask_non_ua_only)
 	{
@@ -2091,12 +2718,78 @@ static ngx_uint_t ngx_http_51D_get_match(
 					exception->status,
 					(const char *)fdmcf->dataFile.data);
 			}
+			set_is_crawler_from_signature(fdmcf, r, results);
 		}
 		else {
 			return NGX_ERROR;
 		}
 	}
 	return NGX_OK;
+}
+
+/**
+ * Add the text for a property with no value. This is the one place that says
+ * what a property with no value looks like.
+ * @param r the current HTTP request.
+ * @param dest where to write the text.
+ * @param length the space at dest, including the null terminator.
+ * @param propertyName the name of the property.
+ * @param message why there is no value, which goes to the debug log, or NULL
+ * where that is not known.
+ * @return the number of characters in the text, or less than 0 on failure.
+ */
+static ngx_int_t add_no_value(
+	ngx_http_request_t *r,
+	char *dest,
+	size_t length,
+	const char *propertyName,
+	const char *message) {
+	if (message != NULL) {
+		ngx_log_debug2(
+			NGX_LOG_DEBUG_HTTP,
+			r->connection->log,
+			0,
+			"51Degrees %s has no value: %s",
+			propertyName,
+			message);
+	}
+	return snprintf(
+		dest, length, "%s", FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE);
+}
+
+/**
+ * Add the value of an AgentSignature property, which comes from the request's
+ * headers and not from the data file.
+ * @param fdmcf 51Degrees module main config.
+ * @param r the current HTTP request.
+ * @param dest where to write the text.
+ * @param length the space at dest, including the null terminator.
+ * @param property to add the value of.
+ * @return the number of characters in the text, or less than 0 on failure.
+ */
+static ngx_int_t add_signature_value(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r,
+	char *dest,
+	size_t length,
+	fiftyoneDegreesWebBotAuthProperty property) {
+	const char *name = fiftyoneDegreesWebBotAuthGetPropertyName(property);
+	const fiftyoneDegreesWebBotAuthResult *signature =
+		get_signature(fdmcf, r);
+	fiftyoneDegreesWebBotAuthNoValue noValue;
+	bool hasValue;
+
+	noValue = fiftyoneDegreesWebBotAuthGetNoValue(signature, property);
+	if (noValue != FIFTYONE_DEGREES_WEB_BOT_AUTH_NO_VALUE_NONE) {
+		return add_no_value(
+			r,
+			dest,
+			length,
+			name,
+			fiftyoneDegreesWebBotAuthNoValueGetMessage(noValue));
+	}
+	return (ngx_int_t)fiftyoneDegreesWebBotAuthGetValueString(
+		signature, property, dest, length, &hasValue);
 }
 
 /**
@@ -2110,20 +2803,23 @@ static ngx_uint_t ngx_http_51D_get_match(
  * @param values_string the string to append the returned value to.
  * @param requiredPropertyName the name of the property to get the value for.
  * @param length the size allocated to the values_string variable.
+ * @return the number of characters the whole list needs, so what was appended
+ * was cut short where this is not less than length.
  */
-void ngx_http_51D_get_value(
+static size_t ngx_http_51D_get_value(
 	ngx_http_51D_main_conf_t *fdmcf,
 	ngx_http_request_t *r,
 	char *values_string,
 	const char *requiredPropertyName,
 	size_t length) {
-	size_t remainingLength = length - strlen(values_string);
+	const size_t used = strlen(values_string);
+	size_t remainingLength = length - used;
 	ResultsHash *results = fdmcf->results;
 	DataSetHash *dataSet =
 		(DataSetHash *)results->b.b.dataSet;
 	const char *valueDelimiter = (const char *)fdmcf->valueSeparator.data;
 	ngx_int_t charsAdded = 0;
-	char *dest = values_string + strlen(values_string);
+	char *dest = values_string + used;
 
 	if (values_string[0] != '\0') {
 		charsAdded = snprintf(dest, remainingLength, "%s", valueDelimiter);
@@ -2134,6 +2830,8 @@ void ngx_http_51D_get_value(
 	}
 
 	if (charsAdded >= 0 && charsAdded < (ngx_int_t)remainingLength) {
+		fiftyoneDegreesWebBotAuthProperty signatureProperty =
+			fiftyoneDegreesWebBotAuthGetPropertyFromName(requiredPropertyName);
 		EXCEPTION_CREATE
 		// The match metrics are read from the result items, which the walk of
 		// each component's graph sets. Unless the data set was created with
@@ -2149,6 +2847,11 @@ void ngx_http_51D_get_value(
 				(const char *)fdmcf->dataFile.data);
 			snprintf(dest, remainingLength, "%c", '\0');
 			charsAdded = 0;
+		}
+		else if (signatureProperty !=
+			FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_UNKNOWN) {
+			charsAdded = add_signature_value(
+				fdmcf, r, dest, remainingLength, signatureProperty);
 		}
 		else if (StringCompare(
 			requiredPropertyName, "Iterations") == 0) {
@@ -2216,7 +2919,15 @@ void ngx_http_51D_get_value(
 			}
 		}
 		else {
+			// A request with a Web Bot Auth signature has IsCrawler even
+			// where the data file has no such property, as the Lite file
+			// has not, at the index the C library gives for it.
 			int requiredPropertyIndex =
+				StringCompare(
+					requiredPropertyName,
+					FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY) == 0 ?
+				fiftyoneDegreesWebBotAuthGetRequiredPropertyIndex(
+					&results->b) :
 				PropertiesGetRequiredPropertyIndexFromName(
 					dataSet->b.b.available, requiredPropertyName);
 
@@ -2240,10 +2951,8 @@ void ngx_http_51D_get_value(
 				}
 			}
 			else {
-				charsAdded = snprintf(
-					dest, remainingLength,
-					"%s",
-					FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE);
+				charsAdded = add_no_value(
+					r, dest, remainingLength, requiredPropertyName, NULL);
 			}
 		}
 	}
@@ -2254,14 +2963,47 @@ void ngx_http_51D_get_value(
 			r->connection->log,
 			0,
 			"51Degrees failed to construct value string.");
+		charsAdded = 0;
 	}
-	else if (charsAdded > (ngx_int_t)remainingLength) {
-		ngx_log_error(
-			NGX_LOG_WARN,
-			r->connection->log,
-			0,
-			"51Degrees value string is bigger than the available buffer.");
+	return (size_t)(dest - values_string) + (size_t)charsAdded;
+}
+
+/**
+ * Append the value of a property to a list of values, as
+ * ngx_http_51D_get_value does, and never cut short. A list that has no room
+ * for the value moves to memory from the request's pool that has. That memory
+ * is no larger than the list needs, so each property can move it again. The
+ * most a directive takes is set by its number of properties and the length of
+ * their values.
+ * @param fdmcf 51Degrees module main config.
+ * @param r the current HTTP request.
+ * @param values the list, where len is the size of the memory at data. Both
+ * change where the list moves.
+ * @param propertyName the name of the property to append the value of.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t append_value(
+	ngx_http_51D_main_conf_t *fdmcf,
+	ngx_http_request_t *r,
+	ngx_str_t *values,
+	const char *propertyName) {
+	const size_t used = ngx_strlen(values->data);
+	size_t needed;
+	u_char *larger;
+	while ((needed = ngx_http_51D_get_value(
+			fdmcf, r, (char *)values->data, propertyName, values->len)) >=
+		values->len) {
+		larger = ngx_pnalloc(r->pool, needed + 1);
+		if (larger == NULL) {
+			return report_insufficient_memory_status(r->connection->log);
+		}
+		ngx_memcpy(larger, values->data, used);
+		larger[used] = '\0';
+		values->data = larger;
+		values->len = needed + 1;
 	}
+	return NGX_OK;
 }
 
 /**
@@ -2309,6 +3051,8 @@ u_char *getEscapedMatchedValueString(
 	ngx_http_51D_data_to_set *header,
 	int haveMatch,
 	ngx_str_t *userAgent) {
+	ngx_str_t values = {
+		FIFTYONE_DEGREES_MAX_STRING, (u_char *)fdmcf->valueString };
 	memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
 
 	// Get a match. If there are multiple instances of
@@ -2327,19 +3071,20 @@ u_char *getEscapedMatchedValueString(
 	for (property_index = 0;
 		property_index < (int)header->propertyCount;
 		property_index++) {
-		ngx_http_51D_get_value(
+		if (append_value(
 			fdmcf,
 			r,
-			fdmcf->valueString,
-			(const char *)header->property[property_index]->data,
-			FIFTYONE_DEGREES_MAX_STRING);
+			&values,
+			(const char *)header->property[property_index]->data) != NGX_OK) {
+			return NULL;
+		}
 	}
 
 	// Escape characters which cannot be added in a header value, most
 	// importantly '\n' and '\r'.
-	size_t valueStringLength = strlen(fdmcf->valueString);
+	size_t valueStringLength = ngx_strlen(values.data);
 	size_t escapedChars =
-		(size_t)ngx_escape_json(NULL, (u_char *)fdmcf->valueString, valueStringLength);
+		(size_t)ngx_escape_json(NULL, values.data, valueStringLength);
 	u_char *escapedValueString =
 		(u_char *)ngx_palloc(
 			r->pool, (valueStringLength + escapedChars + 1) * sizeof(char));
@@ -2347,7 +3092,7 @@ u_char *getEscapedMatchedValueString(
 		report_insufficient_memory_status(r->connection->log);
 		return NULL;
 	}
-	ngx_escape_json(escapedValueString, (u_char *)fdmcf->valueString, valueStringLength);
+	ngx_escape_json(escapedValueString, values.data, valueStringLength);
 	escapedValueString[valueStringLength + escapedChars] = '\0';
 
 	return escapedValueString;
@@ -2397,6 +3142,141 @@ process(ngx_http_request_t *r,
 }
 
 /**
+ * Whether two header names give the same $http_ variable, which has the name
+ * in lower case with an underscore for each hyphen.
+ * @param a the first name.
+ * @param b the second name.
+ * @return true where they do.
+ */
+static bool is_same_variable(const ngx_str_t *a, const ngx_str_t *b) {
+	size_t i;
+	u_char ca, cb;
+	if (a->len != b->len) {
+		return false;
+	}
+	for (i = 0; i < a->len; i++) {
+		ca = a->data[i] == '-' ? '_' : ngx_tolower(a->data[i]);
+		cb = b->data[i] == '-' ? '_' : ngx_tolower(b->data[i]);
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Whether a header came with the request and has the name of one that a match
+ * directive sets. The pointer to the name in lower case is enough to know one
+ * the module has set. It points into the configuration, to the name in this
+ * list, and every directive of the server block that sets the header shares
+ * it. The names NGINX reads are in memory of the request or connection, or in
+ * NGINX itself, and a request keeps one configuration to its end.
+ * @param names of the headers the directives set, in lower case.
+ * @param header of the request.
+ * @return true where it did.
+ */
+static bool is_sent_header(
+	const ngx_array_t *names, const ngx_table_elt_t *header) {
+	const ngx_str_t *name = names->elts;
+	bool sent = false;
+	ngx_uint_t i;
+	for (i = 0; i < names->nelts; i++) {
+		if (is_same_variable(&name[i], &header->key)) {
+			if (header->lowcase_key == name[i].data) {
+				return false;
+			}
+			sent = true;
+		}
+	}
+	return sent;
+}
+
+/**
+ * Take each header a match directive sets out of the headers the request came
+ * with, so what is read from one is the module's own value, or nothing where
+ * the module sets none. NGINX has no way to take an item out of a list, and
+ * holds pointers to some of the items, so the others are copied to a new list.
+ * That is done only where there is one to take out.
+ * @param r the HTTP request.
+ * @param names of the headers the directives set, in lower case.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t remove_sent_headers(
+	ngx_http_request_t *r, const ngx_array_t *names) {
+	ngx_list_t *headers = &r->headers_in.headers;
+	ngx_list_t kept;
+	ngx_list_part_t *part;
+	ngx_table_elt_t *h, *copy;
+	ngx_uint_t i, total = 0;
+	bool found = false;
+
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		total += part->nelts;
+		for (i = 0; found == false && i < part->nelts; i++) {
+			found = is_sent_header(names, &h[i]);
+		}
+	}
+	if (found == false) {
+		return NGX_OK;
+	}
+
+	if (ngx_list_init(
+		&kept, r->pool, total, sizeof(ngx_table_elt_t)) != NGX_OK) {
+		return report_insufficient_memory_status(r->connection->log);
+	}
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		for (i = 0; i < part->nelts; i++) {
+			if (is_sent_header(names, &h[i]) == false) {
+				copy = ngx_list_push(&kept);
+				if (copy == NULL) {
+					return report_insufficient_memory_status(
+						r->connection->log);
+				}
+				*copy = h[i];
+			}
+		}
+	}
+	// The first part of a list is in the list itself, and is the only one here.
+	*headers = kept;
+	headers->last = &headers->part;
+	return NGX_OK;
+}
+
+/**
+ * Module handler for the headers the request came with. Takes out each one
+ * that a match directive anywhere in the request's server block, or in the
+ * main config, sets. The location is not looked at, because a request can go
+ * from one location to another.
+ *
+ * It runs in the post read phase, which is the first, because NGINX can keep
+ * the value of a variable from when it is first read. An error page for a
+ * request that NGINX refuses before that phase starts at the server rewrite
+ * phase, or at the location where that is a named one. So it runs there too,
+ * and as the module's other handler starts.
+ *
+ * @param r the HTTP request.
+ * @return NGX_DECLINED for NGINX to go on, or a status for it to answer with.
+ */
+static ngx_int_t
+ngx_http_51D_sent_headers_handler(ngx_http_request_t *r)
+{
+	ngx_http_51D_srv_conf_t *fdscf =
+		ngx_http_get_module_srv_conf(r, ngx_http_51D_module);
+
+	// A request that ends before its headers are read has no list of them.
+	if (fdscf->headerNames == NULL || r->headers_in.headers.last == NULL) {
+		return NGX_DECLINED;
+	}
+
+	// Where there is no memory for this, the request ends with status 500.
+	return remove_sent_headers(r, fdscf->headerNames) == NGX_OK ?
+		NGX_DECLINED : NGX_HTTP_INTERNAL_SERVER_ERROR;
+}
+
+/**
  * Module handler, gets a match using either the User-Agent or multiple http
  * headers, then sets properties as headers.
  *
@@ -2420,6 +3300,11 @@ ngx_http_51D_handler(ngx_http_request_t *r)
 	// The User-Agent of the match the results hold, if that is a match of a
 	// User-Agent alone made for this request.
 	ngx_str_t *matchedUserAgent = NULL;
+
+	ngx_int_t status = ngx_http_51D_sent_headers_handler(r);
+	if (status != NGX_DECLINED) {
+		return status;
+	}
 
 	if (r->main->internal ||
 		ngx_http_51D_shm_resource_manager == NULL ||
@@ -2803,9 +3688,10 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 	ngx_http_51D_srv_conf_t *fdscf;
 	ngx_http_51D_main_conf_t *fdmcf;
 	ngx_http_51D_match_conf_t *lMatchConf, *sMatchConf, *mMatchConf;
-	ngx_http_51D_body_ctx_t *ctx;
+	ngx_http_51D_ctx_t *ctx;
 	ngx_str_t *userAgent;
 	const char *value;
+	ngx_str_t values;
 	size_t contentLength = 0;
 #if nginx_version >= 1023000
 	ngx_table_elt_t *cacheControl;
@@ -2873,6 +3759,8 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 			ngx_http_51D_get_user_agent(r, lMatchConf->body);
 
 		memset(fdmcf->valueString, 0, FIFTYONE_DEGREES_MAX_STRING);
+		values.data = (u_char *)fdmcf->valueString;
+		values.len = FIFTYONE_DEGREES_MAX_STRING;
 
 		if (lMatchConf->body->propertyCount > 0) {
 			// Get a match. If there are multiple instances of
@@ -2891,24 +3779,25 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 			}
 
 			// For each property, set the value in value_string_array.
-			ngx_http_51D_get_value(
+			if (append_value(
 				fdmcf,
 				r,
-				fdmcf->valueString,
-				(const char *)lMatchConf->body->property[0]->data,
-				FIFTYONE_DEGREES_MAX_STRING);
+				&values,
+				(const char *)lMatchConf->body->property[0]->data) != NGX_OK) {
+				return NGX_ERROR;
+			}
 		}
 
 		// The body is a copy of this request's value in the request's pool,
 		// so the value cannot change after the header is sent.
-		value = fdmcf->valueString;
+		value = (const char *)values.data;
 		contentLength = ngx_strlen(value);
 		if (contentLength == 0 ||
 			ngx_strcmp(value, FIFTYONE_DEGREES_PROPERTY_NOT_AVAILABLE) == 0) {
 			value = FIFTYONE_DEGREES_JAVASCRIPT_NOT_AVAILABLE;
 			contentLength = ngx_strlen(value);
 		}
-		ctx = ngx_pcalloc(r->pool, sizeof(ngx_http_51D_body_ctx_t));
+		ctx = get_ctx(r);
 		if (ctx == NULL) {
 			return NGX_ERROR;
 		}
@@ -2918,7 +3807,7 @@ ngx_http_51D_header_filter(ngx_http_request_t *r) {
 		}
 		ngx_memcpy(ctx->body.data, value, contentLength);
 		ctx->body.len = contentLength;
-		ngx_http_set_ctx(r, ctx, ngx_http_51D_module);
+		ctx->hasBody = 1;
 
 		// Send header. What the content handler or an upstream said about
 		// its body (status line, length, encoding, range, validators, how
@@ -2997,10 +3886,10 @@ static ngx_int_t
 ngx_http_51D_body_filter(ngx_http_request_t *r, ngx_chain_t *in) {
 	ngx_buf_t *b;
 	ngx_chain_t out, *cl;
-	ngx_http_51D_body_ctx_t *ctx;
+	ngx_http_51D_ctx_t *ctx;
 
 	ctx = ngx_http_get_module_ctx(r, ngx_http_51D_module);
-	if (ctx == NULL) {
+	if (ctx == NULL || ctx->hasBody == 0) {
 		return ngx_http_next_body_filter(r, in);
 	}
 
@@ -3088,6 +3977,19 @@ set_data(
 			(u_char *)tok,
 			data->property[data->propertyCount]->len + 1);
 
+		// The AgentSignature properties come from the request's headers, so
+		// they are not among those the data set is initialised with.
+		bool signatureProperty =
+			fiftyoneDegreesWebBotAuthGetPropertyFromName(tok) !=
+				FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_UNKNOWN;
+		if (signatureProperty || StringCompare(
+				tok, FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY) == 0) {
+			fdmcf->signatureNamed = 1;
+		}
+		else if (!is_metadata(tok)) {
+			fdmcf->dataPropertyNamed = 1;
+		}
+
 		// A is not already included if it does not present
 		// in the composed properties string and is not a substring
 		// of other already presented properties.
@@ -3100,7 +4002,7 @@ set_data(
 			(tokPos != NULL &&
 				(tokPos + ngx_strlen(tok))[0] != ',' &&
 				(tokPos + ngx_strlen(tok))[0] != '\0')) &&
-			 !is_metadata(tok)) {
+			 !is_metadata(tok) && !signatureProperty) {
 			add_value(
 				",",
 				tok,
@@ -3254,7 +4156,67 @@ ngx_http_51D_set_body(
 		return NGX_CONF_ERROR;
 	}
 
+	// The value of these is free text, which is not a script.
+	switch (fiftyoneDegreesWebBotAuthGetPropertyFromName(propertiesString)) {
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_AGENT:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_KEY_ID:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_ALGORITHM:
+	case FIFTYONE_DEGREES_WEB_BOT_AUTH_PROPERTY_NONCE:
+		ngx_conf_log_error(
+			NGX_LOG_EMERG,
+			cf,
+			0,
+			"\"%V\" directive does not take \"%V\", because its value is "
+			"free text",
+			&value[0],
+			&value[1]);
+		return NGX_CONF_ERROR;
+	default:
+		break;
+	}
+
 	return set_data(cf, body, value, propertiesString, propertiesCount, fdmcf);
+}
+
+/**
+ * Add the name of a header that a directive sets to those of the server block
+ * the directive is in. Directives that set the same header share one name, so
+ * a header the module has set is known by where its name is.
+ * @param cf the nginx config.
+ * @param name of the header in lower case, which is moved to the shared one.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t
+add_header_name(ngx_conf_t *cf, ngx_str_t *name)
+{
+	ngx_http_51D_srv_conf_t *fdscf =
+		ngx_http_conf_get_module_srv_conf(cf, ngx_http_51D_module);
+	ngx_str_t *names;
+	ngx_uint_t i;
+
+	if (fdscf->headerNames == NULL) {
+		fdscf->headerNames = ngx_array_create(cf->pool, 4, sizeof(ngx_str_t));
+		if (fdscf->headerNames == NULL) {
+			return report_insufficient_memory_status(cf->log);
+		}
+	}
+
+	names = fdscf->headerNames->elts;
+	for (i = 0; i < fdscf->headerNames->nelts; i++) {
+		if (names[i].len == name->len &&
+			ngx_memcmp(names[i].data, name->data, name->len) == 0) {
+			*name = names[i];
+			return NGX_OK;
+		}
+	}
+
+	names = ngx_array_push(fdscf->headerNames);
+	if (names == NULL) {
+		return report_insufficient_memory_status(cf->log);
+	}
+	*names = *name;
+	return NGX_OK;
 }
 
 /**
@@ -3337,6 +4299,9 @@ ngx_conf_t *cf, ngx_command_t *cmd, ngx_http_51D_match_conf_t *matchConf)
 	status = ngx_http_51D_set_header(cf, header, value, fdmcf);
 	if (status != NGX_OK) {
 		return status;
+	}
+	if (add_header_name(cf, &header->lowerHeaderName) != NGX_OK) {
+		return NGX_CONF_ERROR;
 	}
 
 	matchConf->headerCount++;
