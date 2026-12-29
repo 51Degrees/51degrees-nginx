@@ -210,12 +210,9 @@ Below is the list of directives that can be used with the 51Degrees modules. The
 |Syntax: `51D_get_javascript_single` *javascript_property* \[*argument*\];<br>Default: ---<br>Context: location<br>Perform a detection using a single request header `User-Agent`. The returned value of *javascript_property* is set in the response body. This works in a similar way as CDN to serve static content. *argument* specifies if a `User-Agent` is supplied as a query argument. This will override the value in the `User-Agent` header. The *argument* is optional. Where the variable is empty, or not set for the request, the `User-Agent` header is used instead.<br>If the Javascript property is not available for any reason, a Javascript block comment will be returned so that it will not cause syntax error when the client executes it.<br>The whole response body is used for the returned content so only one of these directives can be used in a single location block. Also, since the static content does not actually exist as a static file, the nginx http core module will log an error, so it is recommended to use this directive with [log_not_found](http://nginx.org/en/docs/http/ngx_http_core_module.html#log_not_found) set to off. Also set `default_type application/javascript;` in the location so the value is served as JavaScript rather than the error page's type.|
 |Syntax: `51D_get_javascript_all` *javascript_property*;<br>Default: ---<br>Context: location<br>Perform a detection using all headers, cookie and query arguments from a http request. The returned value of the *javascript_property* is set in the response body. This works in a similar way as CDN to serve static content.<br>If the Javascript property is not available for any reason, a Javascript block comment will be returned so that it will not cause syntax error when the client executes it.<br>The whole response body is used for the returned content so only one of these directives can be used in a single location block. Also, since the static content does not actually exist as a static file, the nginx http core module will log an error, so it is recommended to use this directive with [log_not_found](http://nginx.org/en/docs/http/ngx_http_core_module.html#log_not_found) set to off. Also set `default_type application/javascript;` in the location so the value is served as JavaScript rather than the error page's type.|
 |Syntax: `51D_set_resp_headers` *on \| off*;<br>Default: 51D_set_resp_headers  off<br>Context: main, server, location<br>Allow Client Hints to be set in response headers where it is applicable to the user agent (e.g. Chrome 89 or above) so that more evidence can be returned in subsequent requests, allowing more accurate detection. Value set in a block overwrites values set in precedent blocks (e.g. value set in `location` block will overwrite value set in `server` and `main` blocks). This will only be available from the 4.3.0 version onwards.<br>Each response this applies to makes a match of all the headers, cookies and query arguments of its request, in the same way as `51D_match_all`, and its headers are set from the `SetHeader` properties of that match. A property whose value is `Unknown` adds nothing, each client hint is listed once, and a header with nothing to list is not set, so a browser which does not support Client Hints is sent no `Accept-CH` header.|
-|Syntax: `51D_web_bot_auth_clock_skew` *time*;<br>Default: 51D_web_bot_auth_clock_skew 60s;<br>Context: main<br>Specify the tolerance on the `created` and `expires` times of a [Web Bot Auth](#web-bot-auth) signature. The longest is 365 days, and NGINX doesn't start with a longer one.|
-|Syntax: `51D_web_bot_auth_max_lifetime` *time*;<br>Default: 51D_web_bot_auth_max_lifetime 0;<br>Context: main<br>Specify the longest time from `created` to `expires` that a [Web Bot Auth](#web-bot-auth) signature can have. A signature with a longer one reads as expired. The default of 0 sets no limit. The longest is 365 days, and NGINX doesn't start with a longer one.|
-|Syntax: `51D_web_bot_auth_older_signature_agent` *on \| off*;<br>Default: 51D_web_bot_auth_older_signature_agent on;<br>Context: main<br>Specify whether to read a `Signature-Agent` header that is one quoted string, as earlier drafts of [Web Bot Auth](#web-bot-auth) had it. When off, a signature that comes with one reads as `Malformed`.|
 
 ## Required properties
-The properties named in the Device Detection match and javascript directives form the required properties which the engine is initialized with. Detection only evaluates the components which the required properties belong to, so naming only the properties that are needed makes each match faster and reduces the shared memory size. Match metric properties (Drift, Difference, Method, MatchedNodes, UserAgents and DeviceId) are computed from the match itself and do not affect initialization. Directives which match on multiple headers also initialize the JavascriptGetHighEntropyValues property, so that decoded GetHighEntropyValues evidence can contribute to the match. The [AgentSignature properties](#agentsignature-properties) come from the request's headers, not from the data file. If the only directives are ones that match on the `User-Agent` alone, and they name only AgentSignature properties, all of the data file's properties are initialized. The same happens where `IsCrawler` is the only other property named and the data file, such as the Lite file, doesn't have it. To avoid that, name one property the data file has as well, such as `IsMobile`. All of the data file's properties are initialized when no data set properties are named in any directive, or when `51D_set_resp_headers` is on, as the SetHeader properties it uses are discovered from the data file rather than named in directives. The IP Intelligence module initializes its engine with the properties named in `51D_match_ipi` directives in the same way.
+The properties named in the Device Detection match and javascript directives form the required properties which the engine is initialized with. Detection only evaluates the components which the required properties belong to, so naming only the properties that are needed makes each match faster and reduces the shared memory size. Match metric properties (Drift, Difference, Method, MatchedNodes, UserAgents and DeviceId) are computed from the match itself and do not affect initialization. Directives which match on multiple headers also initialize the JavascriptGetHighEntropyValues property, so that decoded GetHighEntropyValues evidence can contribute to the match. All of the data file's properties are initialized when no data set properties are named in any directive, or when `51D_set_resp_headers` is on, as the SetHeader properties it uses are discovered from the data file rather than named in directives. The IP Intelligence module initializes its engine with the properties named in `51D_match_ipi` directives in the same way.
 
 ## IP Intelligence performance profile
 The IP Intelligence module uses the HighPerformance profile of the engine unless `51D_performance_profile_ipi` names another. When the `51D_match_ipi` directives name some of the data file's properties, HighPerformance holds in shared memory only what those properties read, which is the data of their components, their values and the strings of those values. A lookup that reads them reads nothing from the file. Naming only the properties that are needed therefore saves memory. With the Enterprise data file and only Asn and AsnName named, the engine holds 116 MB, where holding everything takes 6,356 MB, as measured in [51degrees-cxx#114](https://github.com/51Degrees/51degrees-cxx/pull/114). When no properties are named, or every one is, HighPerformance holds the whole file.
@@ -239,81 +236,6 @@ e.g.
 ```
 51D_match_all x-metrics Drift,Difference,Method,MatchedNodes,DeviceId,UserAgents
 ```
-
-## Web Bot Auth
-A request that carries a Web Bot Auth signature reads `IsCrawler` as `True` in every Device Detection match directive, whatever its `User-Agent` says. An automated agent that signs its requests under the IETF Web Bot Auth protocol says that it is an agent.
-
-A request carries a Web Bot Auth signature when it has both a `Signature` and a `Signature-Input` header, and a `Signature-Input` member that is an Inner List with the parameter `tag="web-bot-auth"`, written as a String, has a label that is also a `Signature` member whose value is a Byte Sequence, as [section 5.2 of draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01#section-5.2) and sections [2.3](https://www.rfc-editor.org/rfc/rfc9421#section-2.3), [4.1](https://www.rfc-editor.org/rfc/rfc9421#section-4.1), and [4.2](https://www.rfc-editor.org/rfc/rfc9421#section-4.2) of RFC 9421 say. Both headers are read as RFC 8941 structured field dictionaries, and a header sent on more than one line is read as one value. An empty line keeps its comma, so that value can't be read. A header with no value is read as if it weren't sent. The check reads the headers and does not verify the signature. These leave `IsCrawler` as device detection gave it:
-- a header that cannot be read,
-- one of the two headers without the other,
-- signatures with another tag or none,
-- a `Signature-Agent` header alone.
-
-Only the request's own headers are read, never query arguments. The free Lite data file has no `IsCrawler` property, so with it `IsCrawler` reads `NoMatch` for a request that is not signed, and `True` for one that is.
-```
-51D_match_all x-crawler IsCrawler;
-```
-
-### AgentSignature properties
-The AgentSignature properties say what the signature headers hold. They say what a request claims, and not who sent it. Name the properties in any Device Detection match directive, as you would a property of the data file. The javascript directives take them too, apart from `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce`, whose values are free text. NGINX stops with a message if one of those four is named there. They work with every data file, including Lite, and for a request with no `User-Agent`.
-```
-51D_match_all x-agent-signature AgentSignature,AgentSignatureReason;
-51D_match_all x-agent AgentSignatureAgent;
-```
-
-|Property|Value|
-|--------|-----|
-|AgentSignature|`Absent`, `Invalid`, or `Unverified`|
-|AgentSignatureReason|The reason for that status, such as `NoSignature`, `Expired`, or `DirectoryUnavailable`|
-|AgentSignatureAgent|The address in the `Signature-Agent` header|
-|AgentSignatureKeyId|The `keyid` of the signature|
-|AgentSignatureAlgorithm|The `alg` of the signature|
-|AgentSignatureCreated|When the signature was made, such as `2025-01-01T00:00:00+00:00`|
-|AgentSignatureExpires|When the signature expires, in the same form|
-|AgentSignatureNonce|The `nonce` of the signature|
-|AgentSignaturePurpose, AgentSignatureName, AgentSignatureProductToken, and AgentSignatureCardUrl|Always `NoMatch`, because their values come from documents the agent publishes, which the module doesn't fetch|
-
-The module doesn't verify the signature, and it doesn't fetch the agent's key directory. So `AgentSignature` is never `Verified`. A signature that passes every check of the headers reads `Unverified`, with the reason `DirectoryUnavailable`. The [table of reason codes](https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/agent-signature-element.md#reason-codes) in the Pipeline specification defines that reason as "The key directory could not be fetched or could not be read". That table describes other reasons too. `BaseTooLarge` means that the text the signature covers would be longer than 65,536 bytes.
-
-A property with no value reads `NoMatch`, as any other property does. For example, a request that isn't signed has no `AgentSignatureAgent`. When NGINX writes its [debug log](https://nginx.org/en/docs/debugging_log.html), the log says why each AgentSignature property has no value.
-
-A value from the headers can contain the character that separates the values of a directive. So give `AgentSignatureAgent`, `AgentSignatureKeyId`, `AgentSignatureAlgorithm`, and `AgentSignatureNonce` a header of their own, as the example does for `AgentSignatureAgent`. As in any header the module sets, a quote or a backslash in a value has a backslash before it. A long value is given whole, and so are the values after it.
-
-The checks use the host, the method, the path, and the query as they arrived, before any rewrite. The host is the one in the request target, which is the `:authority` of HTTP/2 and HTTP/3 or an address such as `http://example.com/page`. Where the target has no host, it's the `Host` header. The scheme is that of the connection to NGINX. Headers such as `X-Forwarded-Proto` aren't read for it. In an NGINX built without TLS it's always `http`.
-
-### Caching
-`IsCrawler` depends on the `Signature` and `Signature-Input` headers, as well as on the headers that device detection uses. The AgentSignature properties depend on those two, on `Signature-Agent` and `Host`, on the scheme, method, path, and query, and on the time. So a response built from any of these properties is right only for requests with the same values.
-
-If you cache one, let the module's own answer decide. There are two ways.
-
-The first leaves requests with a signature header out of the cache. It stores a response, and gives a stored one, only where `AgentSignature` is `Absent`. The `map` goes in the `http` block and the rest in the location.
-```
-map $http_x_signed $skip_cache {
-    default 1;
-    Absent  "";
-}
-
-51D_match_all x-signed AgentSignature;
-proxy_cache_bypass $skip_cache;
-proxy_no_cache $skip_cache;
-```
-
-The second keeps signed requests, each under its own key.
-```
-map $http_host $line_feed {
-    default "\n";
-}
-
-51D_match_all x-signed AgentSignature,AgentSignatureReason;
-proxy_cache_key "$scheme$host$request_uri$line_feed$http_x_signed$line_feed$http_signature$line_feed$http_signature_input$line_feed$http_signature_agent";
-```
-A line feed keeps the parts of the key apart, because no header or address can have one in it. The key also has the module's own answer, because the headers alone don't decide it. A signature expires, for example.
-
-Before NGINX 1.23.0, a variable such as `$http_signature` holds only the first line of a header that comes more than once. So on an earlier version, use the first way.
-
-Neither way covers the headers that device detection reads, such as `User-Agent`. If the response depends on device detection too, as one built from `IsCrawler` does, add those headers to the key.
-
-For caches after NGINX, name the signature headers in `Vary`, for example with `add_header Vary "Signature, Signature-Input, Signature-Agent";`.
 
 ## Output format
 The value of the header is set to a comma separated list of values (comma delimited is the default behavior, but the delimiter can be set explicitly with `51D_value_separator`), these are in the same order the properties are listed in the config file. So setting a header with the line:
@@ -423,7 +345,7 @@ Every setting this repository reads is named `_51DEGREES_<NAME>`. Each one can b
 |`_51DEGREES_DD_PATH` *|The path of the Device Detection data file for the build, the tests, and the performance tests. When it is not set, the free Lite file in `cxx/data/device-detection` is used.|
 |`_51DEGREES_IPI_PATH` *|The path of the IP Intelligence data file, in the same way. When it is not set, a free file in `cxx/data/ip-intelligence` is used.|
 |`_51DEGREES_NGINX_VERSION` *|The version of NGINX to build.|
-|`_51DEGREES_NGINX_ARGS` *|More options for NGINX's `configure`. With `--with-http_ssl_module --with-http_v3_module`, `make test` also runs the Web Bot Auth tests over TLS and HTTP/3, which need the `openssl` command and the Perl modules IO::Socket::SSL and CryptX. It skips them, and says what is missing, in any other build.|
+|`_51DEGREES_NGINX_ARGS` *|More options for NGINX's `configure`.|
 |`_51DEGREES_API`|The module `make install` writes an example for and a static build links, which is `hash` (the default), `ipi`, or `mixed`.|
 |`_51DEGREES_EXAMPLE`|The example in `examples/hash` that `make install` writes as `build/nginx.conf`.|
 |`_51DEGREES_STATIC_BUILD` *|When set, links one module into the NGINX binary in place of building modules to load.|
