@@ -172,7 +172,7 @@ var fod = new fiftyoneDegreesManager();
 <script>
 window.onload = function() {
 	fod.complete(function (data) {
-		document.getElementById('screenpixelswidth').innerHTML = "Screen Pixels Width: <span id=widthvalue style=\"font-weight: bold\">" + data + "</span>";
+		document.getElementById('widthvalue').textContent = data;
 		if (fod.enterpriseNote()) {
 			document.getElementById('enterprise').textContent = fod.enterpriseNote();
 		}
@@ -180,7 +180,7 @@ window.onload = function() {
 }
 </script>
 <body>
-<p id=screenpixelswidth></p>
+<p id=screenpixelswidth>Screen Pixels Width: <span id=widthvalue style="font-weight: bold"></span></p>
 <p id=enterprise></p>
 <hr />
 <h3>Find out more</h3>
