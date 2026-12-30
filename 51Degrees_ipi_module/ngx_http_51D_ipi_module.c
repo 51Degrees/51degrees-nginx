@@ -130,6 +130,10 @@ static char *ngx_http_51D_ipi_set_main(
 
 // Request handler declaration.
 static ngx_int_t ngx_http_51D_ipi_handler(ngx_http_request_t *r);
+/**
+ * Forward declaration of #ngx_http_51D_ipi_sent_headers_handler.
+ */
+static ngx_int_t ngx_http_51D_ipi_sent_headers_handler(ngx_http_request_t *r);
 
 /**
  * Pointer to the shared memory zone for the resource manager.
@@ -224,6 +228,13 @@ typedef struct {
 typedef struct {
 	ngx_http_51D_ipi_match_conf_t matchConf; /**< The match to carry out in
 	                                              this server's locations. */
+	ngx_array_t *headerNames;                /**< The names in lower case,
+	                                              each an ngx_str_t, of the
+	                                              headers that the match
+	                                              directives of this server
+	                                              set, its locations and the
+	                                              main config included. NULL
+	                                              where there are none. */
 } ngx_http_51D_ipi_srv_conf_t;
 
 /**
@@ -379,6 +390,27 @@ ngx_http_51D_ipi_post_conf(ngx_conf_t *cf)
 	}
 
 	*h = ngx_http_51D_ipi_handler;
+
+	// set a handler at post read and server rewrite phases to take out the
+	// headers that came with the request and that the module sets. NGINX runs
+	// the handlers of a phase from the last one added, and its own modules add
+	// theirs before a module built with it or loaded.
+	static const ngx_uint_t phases[] = {
+		NGX_HTTP_POST_READ_PHASE, NGX_HTTP_SERVER_REWRITE_PHASE };
+	ngx_uint_t i;
+	for (i = 0; i < sizeof(phases) / sizeof(phases[0]); i++) {
+		h = ngx_array_push(&cmcf->phases[phases[i]].handlers);
+		if (h == NULL) {
+			ngx_conf_log_error(
+				NGX_LOG_ERR,
+				cf,
+				0,
+				"51Degrees failed to get a handler entry.");
+			return NGX_ERROR;
+		}
+
+		*h = ngx_http_51D_ipi_sent_headers_handler;
+	}
 
 	// Set the default value separator if necessary.
 	if ((int)fdmcf->valueSeparator.len <= 0) {
@@ -542,6 +574,7 @@ ngx_http_51D_ipi_create_srv_conf(ngx_conf_t *cf)
 		return NULL;
 	}
 	ngx_http_51D_ipi_init_match_conf(&conf->matchConf);
+	conf->headerNames = NULL;
 	return conf;
 }
 
@@ -563,13 +596,31 @@ ngx_http_51D_ipi_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
 
 /**
  * Merge server config. Either gets the value of count that is set, or
- * sets to the default of 0.
+ * sets to the default of 0. Adds the names of the headers that the main
+ * config's directives set to the server's own.
  */
 static char *
 ngx_http_51D_ipi_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
 {
 	ngx_http_51D_ipi_srv_conf_t *prev = parent;
 	ngx_http_51D_ipi_srv_conf_t *conf = child;
+	ngx_str_t *names;
+
+	if (conf->headerNames == NULL) {
+		conf->headerNames = prev->headerNames;
+	}
+	else if (prev->headerNames != NULL) {
+		// A name in both is kept twice, as each set of directives has its own.
+		names = ngx_array_push_n(conf->headerNames, prev->headerNames->nelts);
+		if (names == NULL) {
+			report_insufficient_memory_status(cf->log);
+			return NGX_CONF_ERROR;
+		}
+		ngx_memcpy(
+			names,
+			prev->headerNames->elts,
+			prev->headerNames->nelts * sizeof(ngx_str_t));
+	}
 
 	ngx_conf_merge_uint_value(
 		conf->matchConf.headerCount, prev->matchConf.headerCount, 0);
@@ -1406,6 +1457,141 @@ process(ngx_http_request_t *r,
 }
 
 /**
+ * Whether two header names give the same $http_ variable, which has the name
+ * in lower case with an underscore for each hyphen.
+ * @param a the first name.
+ * @param b the second name.
+ * @return true where they do.
+ */
+static bool is_same_variable(const ngx_str_t *a, const ngx_str_t *b) {
+	size_t i;
+	u_char ca, cb;
+	if (a->len != b->len) {
+		return false;
+	}
+	for (i = 0; i < a->len; i++) {
+		ca = a->data[i] == '-' ? '_' : ngx_tolower(a->data[i]);
+		cb = b->data[i] == '-' ? '_' : ngx_tolower(b->data[i]);
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Whether a header came with the request and has the name of one that a match
+ * directive sets. The pointer to the name in lower case is enough to know one
+ * the module has set. It points into the configuration, to the name in this
+ * list, and every directive of the server block that sets the header shares
+ * it. The names NGINX reads are in memory of the request or connection, or in
+ * NGINX itself, and a request keeps one configuration to its end.
+ * @param names of the headers the directives set, in lower case.
+ * @param header of the request.
+ * @return true where it did.
+ */
+static bool is_sent_header(
+	const ngx_array_t *names, const ngx_table_elt_t *header) {
+	const ngx_str_t *name = names->elts;
+	bool sent = false;
+	ngx_uint_t i;
+	for (i = 0; i < names->nelts; i++) {
+		if (is_same_variable(&name[i], &header->key)) {
+			if (header->lowcase_key == name[i].data) {
+				return false;
+			}
+			sent = true;
+		}
+	}
+	return sent;
+}
+
+/**
+ * Take each header a match directive sets out of the headers the request came
+ * with, so what is read from one is the module's own value, or nothing where
+ * the module sets none. NGINX has no way to take an item out of a list, and
+ * holds pointers to some of the items, so the others are copied to a new list.
+ * That is done only where there is one to take out.
+ * @param r the HTTP request.
+ * @param names of the headers the directives set, in lower case.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t remove_sent_headers(
+	ngx_http_request_t *r, const ngx_array_t *names) {
+	ngx_list_t *headers = &r->headers_in.headers;
+	ngx_list_t kept;
+	ngx_list_part_t *part;
+	ngx_table_elt_t *h, *copy;
+	ngx_uint_t i, total = 0;
+	bool found = false;
+
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		total += part->nelts;
+		for (i = 0; found == false && i < part->nelts; i++) {
+			found = is_sent_header(names, &h[i]);
+		}
+	}
+	if (found == false) {
+		return NGX_OK;
+	}
+
+	if (ngx_list_init(
+		&kept, r->pool, total, sizeof(ngx_table_elt_t)) != NGX_OK) {
+		return report_insufficient_memory_status(r->connection->log);
+	}
+	for (part = &headers->part; part != NULL; part = part->next) {
+		h = part->elts;
+		for (i = 0; i < part->nelts; i++) {
+			if (is_sent_header(names, &h[i]) == false) {
+				copy = ngx_list_push(&kept);
+				if (copy == NULL) {
+					return report_insufficient_memory_status(
+						r->connection->log);
+				}
+				*copy = h[i];
+			}
+		}
+	}
+	// The first part of a list is in the list itself, and is the only one here.
+	*headers = kept;
+	headers->last = &headers->part;
+	return NGX_OK;
+}
+
+/**
+ * Module handler for the headers the request came with. Takes out each one
+ * that a match directive anywhere in the request's server block, or in the
+ * main config, sets. The location is not looked at, because a request can go
+ * from one location to another.
+ *
+ * It runs in the post read phase, which is the first, because NGINX can keep
+ * the value of a variable from when it is first read. An error page for a
+ * request that NGINX refuses before that phase starts at the server rewrite
+ * phase, or at the location where that is a named one. So it runs there too,
+ * and as the module's other handler starts.
+ *
+ * @param r the HTTP request.
+ * @return NGX_DECLINED for NGINX to go on, or a status for it to answer with.
+ */
+static ngx_int_t
+ngx_http_51D_ipi_sent_headers_handler(ngx_http_request_t *r)
+{
+	ngx_http_51D_ipi_srv_conf_t *fdscf =
+		ngx_http_get_module_srv_conf(r, ngx_http_51D_ipi_module);
+
+	// A request that ends before its headers are read has no list of them.
+	if (fdscf->headerNames == NULL || r->headers_in.headers.last == NULL) {
+		return NGX_DECLINED;
+	}
+
+	// Where there is no memory for this, the request ends with status 500.
+	return remove_sent_headers(r, fdscf->headerNames) == NGX_OK ?
+		NGX_DECLINED : NGX_HTTP_INTERNAL_SERVER_ERROR;
+}
+
+/**
  * Module handler, gets a match using the client IP address, or an IP
  * address held in the variable specified by the directive, then sets the
  * requested properties as request headers.
@@ -1423,6 +1609,11 @@ ngx_http_51D_ipi_handler(ngx_http_request_t *r)
 	ngx_http_51D_ipi_data_to_set *currentHeader;
 	int totalHeaderCount, matchConfIndex;
 	ngx_str_t *clientIpAddress, *matchedIpAddress, *nextIpAddress;
+
+	ngx_int_t status = ngx_http_51D_ipi_sent_headers_handler(r);
+	if (status != NGX_DECLINED) {
+		return status;
+	}
 
 	// Use a module context as a marker to ensure that the matching is
 	// only performed once per request. The request internal flag cannot
@@ -1653,6 +1844,47 @@ set_data(
 }
 
 /**
+ * Add the name of a header that a directive sets to those of the server block
+ * the directive is in. Directives that set the same header share one name, so
+ * a header the module has set is known by where its name is.
+ * @param cf the nginx config.
+ * @param name of the header in lower case, which is moved to the shared one.
+ * @return NGX_OK, or NGX_ERROR where memory could not be allocated, which is
+ * logged.
+ */
+static ngx_int_t
+add_header_name(ngx_conf_t *cf, ngx_str_t *name)
+{
+	ngx_http_51D_ipi_srv_conf_t *fdscf =
+		ngx_http_conf_get_module_srv_conf(cf, ngx_http_51D_ipi_module);
+	ngx_str_t *names;
+	ngx_uint_t i;
+
+	if (fdscf->headerNames == NULL) {
+		fdscf->headerNames = ngx_array_create(cf->pool, 4, sizeof(ngx_str_t));
+		if (fdscf->headerNames == NULL) {
+			return report_insufficient_memory_status(cf->log);
+		}
+	}
+
+	names = fdscf->headerNames->elts;
+	for (i = 0; i < fdscf->headerNames->nelts; i++) {
+		if (names[i].len == name->len &&
+			ngx_memcmp(names[i].data, name->data, name->len) == 0) {
+			*name = names[i];
+			return NGX_OK;
+		}
+	}
+
+	names = ngx_array_push(fdscf->headerNames);
+	if (names == NULL) {
+		return report_insufficient_memory_status(cf->log);
+	}
+	*names = *name;
+	return NGX_OK;
+}
+
+/**
  * Set function. Is called for each occurrence of "51D_match_ipi".
  * Allocates space for the header structure and initialises it with the set
  * data function.
@@ -1716,6 +1948,9 @@ static char *ngx_http_51D_ipi_set_conf_header(
 	status = set_data(cf, header, value, fdmcf);
 	if (status != NGX_CONF_OK) {
 		return status;
+	}
+	if (add_header_name(cf, &header->lowerHeaderName) != NGX_OK) {
+		return NGX_CONF_ERROR;
 	}
 
 	matchConf->headerCount++;
