@@ -314,7 +314,9 @@ The tests use NGINX's own test library, which `make` downloads into
 names a sanitizer. `tests/sanitizer-check.pl` leaves out one false warning,
 "ptrace appears to be blocked", which LeakSanitizer on Ubuntu 26.04 prints
 when an NGINX worker's SIGCHLD handler reaps the child that the sanitizer
-forks to try ptrace, before the sanitizer waits for it.
+forks to try ptrace, before the sanitizer waits for it. `tests/start-wait.pl`
+gives NGINX up to 90 seconds to start, where the library gives it 5, because
+the sanitizer build can take longer than that to load the data file.
 
 ## Versions
 

@@ -365,6 +365,7 @@ test-prep:
 		| tar -xzC tests/nginx-tests --strip-components 1; \
 	fi;
 	perl tests/sanitizer-check.pl tests/nginx-tests/lib/Test/Nginx.pm
+	perl tests/start-wait.pl tests/nginx-tests/lib/Test/Nginx.pm
 
 # The module's tests together with NGINX's own.
 test-full: TESTS += tests/nginx-tests
