@@ -67,12 +67,14 @@ try {
         Write-Host "Running full NGINX unit tests against NGINX Plus"
 
         # NGINX Plus has the nginx-tests commit of its own release. Checking it
-        # out puts back every file of the suite, so the waits are changed again.
+        # out puts back every file of the suite, so the waits are changed again,
+        # with the wait for NGINX's start, which make changed for the run above.
         $plusCommit = & $PSScriptRoot/get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion -NginxPlusVersion $NginxPlusVersion
         Write-Host "nginx-tests commit for NGINX Plus $($NginxPlusVersion): $plusCommit"
         git -C tests/nginx-tests reset --hard $plusCommit
         if ($LASTEXITCODE -ne 0) { throw "nginx-tests has no commit $plusCommit" }
         & $extendWaits
+        perl tests/start-wait.pl tests/nginx-tests/lib/Test/Nginx.pm
 
         # NGINX Plus 37.0.x fails seven of control_api.t's subtests, about the
         # control API's connection limit and request target parsing, which
