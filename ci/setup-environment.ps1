@@ -59,7 +59,7 @@ if ($FullTests -eq $True) {
     }
 
     Write-Output "Uninstall existing Nginx"
-    sudo apt-get purge nginx -y
+    & $PSScriptRoot/invoke-apt-get.ps1 'purge', 'nginx'
 
     Write-Output "Create ssl directory for Nginx Plus"
     sudo mkdir -p /etc/ssl/nginx
@@ -84,7 +84,7 @@ if ($FullTests -eq $True) {
     openssl x509 -enddate -noout -in /etc/ssl/nginx/nginx-repo.crt
 
     Write-Output "Install apt utils"
-    sudo apt-get install apt-transport-https lsb-release ca-certificates wget gnupg2 ubuntu-keyring -y
+    & $PSScriptRoot/invoke-apt-get.ps1 'install', 'apt-transport-https', 'lsb-release', 'ca-certificates', 'wget', 'gnupg2', 'ubuntu-keyring'
 
     # The keyring file is the one the repository line names in signed-by.
     # apt-key, which older steps used, is not in Ubuntu 26.04.
@@ -99,23 +99,23 @@ if ($FullTests -eq $True) {
     sudo wget -P /etc/apt/apt.conf.d https://cs.nginx.com/static/files/90pkgs-nginx
 
     Write-Output "Update the repository and install Nginx Plus"
-    sudo apt-get update
+    & $PSScriptRoot/invoke-apt-get.ps1 update
     $packageVersion = ((apt-cache show nginx-plus | Select-String -CaseSensitive '^Version: ') -replace 'Version: ' -clike "$NginxPlusVersion-*")[0]
-    sudo apt-get install nginx-plus=$packageVersion -y
+    & $PSScriptRoot/invoke-apt-get.ps1 'install', "nginx-plus=$packageVersion"
 
     Write-Output "Check if installation was successful"
     /usr/sbin/nginx -v 2>&1 | grep -F $NginxVersion || $(throw "Failed to install Nginx Plus $NginxVersion")
 }
 
 Write-Output "Install Apache dev for performance tests"
-sudo apt-get update -y
-sudo apt-get install cmake apache2-dev libapr1-dev libaprutil1-dev -y
+& $PSScriptRoot/invoke-apt-get.ps1 update
+& $PSScriptRoot/invoke-apt-get.ps1 'install', 'cmake', 'apache2-dev', 'libapr1-dev', 'libaprutil1-dev'
 
 # Install any extra requirements for the module. NGINX reads PCRE2 from
 # 1.21.5, and Ubuntu 26.04 has no PCRE1 (libpcre3).
 Write-Output "Installing NGINX dependencies"
-sudo apt-get install make zlib1g-dev libpcre2-dev -y
+& $PSScriptRoot/invoke-apt-get.ps1 'install', 'make', 'zlib1g-dev', 'libpcre2-dev'
 
 # Install perl libraries
 Write-Output 'Install perl libraries for test output formatters'
-sudo apt-get install -yq libtap-formatter-junit-perl
+& $PSScriptRoot/invoke-apt-get.ps1 'install', 'libtap-formatter-junit-perl'
