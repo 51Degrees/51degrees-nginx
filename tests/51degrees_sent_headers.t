@@ -24,6 +24,11 @@ select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
 my @names = ('main', 'server', 'location', 'every');
+
+# A desktop browser. IsMobile is False for it in the TAC, Enterprise, and Lite
+# data files.
+my $userAgent = 'Mozilla/5.0 (Windows NT 6.3; WOW64; rv:41.0) ' .
+	'Gecko/20100101 Firefox/41.0';
 my @sent = (
 	['the same name', map { "X-In-$_: sent" } @names],
 	['the name in capitals', map { "X-IN-\U$_: sent" } @names],
@@ -322,7 +327,7 @@ EOF
 
 $config =~ s/%%AUTH%%/$auth ? 'auth_request' : '#'/ge;
 $config =~ s/%%REALIP%%/$realip ? '' : '#'/ge;
-$t->plan(25 + 3 * @sent + @ways)->write_file_expand('nginx.conf', $config);
+$t->plan(27 + 3 * @sent + @ways)->write_file_expand('nginx.conf', $config);
 $t->write_file('page', 'there=' . join(' ', map {
 	"<!--#echo var=\"http_x_in_$_\" -->" } @names) . ';');
 $t->write_file('empty', '');
@@ -344,7 +349,7 @@ $t->run();
 sub request {
 	my ($host, $path, @lines) = @_;
 	return join("\n", "GET $path HTTP/1.0", "Host: $host",
-		'User-Agent: agent', 'X-Kept: kept', @lines, 'Accept: text/html') .
+		"User-Agent: $userAgent", 'X-Kept: kept', @lines, 'Accept: text/html') .
 		"\n\n";
 }
 
@@ -370,17 +375,26 @@ my $own = values_of('/');
 my $value = join(' ', ('False') x @names);
 is($own->{'x-here'}, $value, 'the values where the request has none of them');
 is($own->{'x-there'}, $value, 'and in the request passed on');
-is($own->{'x-kept'}, 'agent kept text/html []', 'and the other headers');
+is($own->{'x-kept'}, "$userAgent kept text/html []", 'and the other headers');
 
 foreach my $case (@sent) {
 	my ($name, @lines) = @$case;
 	my $got = values_of('/', @lines);
 	is($got->{'x-here'}, $value, "$name: the values are the module's");
 	is($got->{'x-there'}, $value, "$name: and in the request passed on");
-	is($got->{'x-kept'}, 'agent kept text/html [' .
+	is($got->{'x-kept'}, "$userAgent kept text/html [" .
 		(grep({ /Filler-45/ } @lines) ? 'a' : '') . ']',
 		"$name: and the other headers");
 }
+
+# A request with no User-Agent matches nothing, so the module has no value and
+# sets its word for that. The header the request came with does not stay.
+my $unmatched = request('localhost', '/', map { "X-In-$_: sent" } @names);
+$unmatched =~ s/^User-Agent: .*\n//m;
+my $got = values_in(http($unmatched));
+my $none = join(' ', ('NoMatch') x @names);
+is($got->{'x-here'}, $none, 'no User-Agent: the module has no value');
+is($got->{'x-there'}, $none, 'no User-Agent: and in the request passed on');
 
 # The module sets its headers when the request comes to its first location, so
 # there is no value where that has no directive for the header. Where NGINX
