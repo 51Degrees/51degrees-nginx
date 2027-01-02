@@ -18,11 +18,32 @@ BEGIN { use FindBin; chdir($FindBin::Bin); }
 use lib 'nginx-tests/lib';
 use Test::Nginx;
 use URI::Escape;
+use POSIX qw/ WNOHANG /;
 
 ###############################################################################
 
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
+
+# 51D_set_resp_headers loads every property of the data file. In a build with
+# the sanitizers that can take longer than the five seconds Test::Nginx waits
+# for the pid file.
+{
+	no warnings 'redefine';
+	*Test::Nginx::waitforfile = sub ($;$) {
+		my ($self, $file, $pid) = @_;
+		my $exited;
+
+		for (1 .. 1200) {
+			return 1 if -e $file;
+			return 0 if $exited;
+			$exited = waitpid($pid, WNOHANG) != 0 if $pid;
+			select undef, undef, undef, 0.1;
+		}
+
+		return undef;
+	};
+}
 
 my $n = 35;
 my $t_lite = 1;

@@ -14,20 +14,45 @@ BEGIN { use FindBin; chdir($FindBin::Bin); }
 use lib 'nginx-tests/lib';
 use Test::Nginx;
 use URI::Escape;
+use POSIX qw/ WNOHANG /;
 
 ###############################################################################
 
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
+# 51D_set_resp_headers loads every property of the data file. In a build with
+# the sanitizers that can take longer than the five seconds Test::Nginx waits
+# for the pid file.
+{
+	no warnings 'redefine';
+	*Test::Nginx::waitforfile = sub ($;$) {
+		my ($self, $file, $pid) = @_;
+		my $exited;
+
+		for (1 .. 1200) {
+			return 1 if -e $file;
+			return 0 if $exited;
+			$exited = waitpid($pid, WNOHANG) != 0 if $pid;
+			select undef, undef, undef, 0.1;
+		}
+
+		return undef;
+	};
+}
+
 # The Lite data file has the SetHeader properties, so the response header
 # tests run with any data file, but it has no Javascript properties.
 my $t_lite = !(scalar(@ARGV) > 0 && index($ARGV[0], "51Degrees-Lite") == -1);
 
+# Properties whose values together are longer than the 20,000 bytes a worker
+# has for those of a directive. IsMobile is in the middle.
+my $long = join(',', ('UserAgents') x 30, 'IsMobile', ('UserAgents') x 30);
+
 # No block above the locations has a match directive, so a location without
 # one makes no match of its own.
-my $t = Test::Nginx->new()->has(qw/http proxy/)->plan($t_lite ? 22 : 25)
-	->write_file_expand('nginx.conf', <<'EOF');
+my $t = Test::Nginx->new()->has(qw/http proxy/)->plan($t_lite ? 25 : 28)
+	->write_file_expand('nginx.conf', <<'EOF' =~ s/%%LONG%%/$long/r);
 
 daemon off;
 
@@ -101,6 +126,18 @@ http {
 			add_header Accept-CH " ";
 		}
 
+		location /one {
+			51D_match_ua x-one UserAgents;
+			add_header x-one $http_x_one;
+		}
+
+		location /long {
+			51D_match_ua x-long %%LONG%%;
+			51D_match_ua x-short IsMobile;
+			add_header x-long $http_x_long;
+			add_header x-short $http_x_short;
+		}
+
 		location /js {
 			51D_set_resp_headers on;
 			51D_get_javascript_all ScreenPixelsWidthJavascript;
@@ -121,6 +158,8 @@ $t->write_file('nomatch', '');
 $t->write_file('upstream', '');
 $t->write_file('accept-ch', '');
 $t->write_file('accept-ch-empty', '');
+$t->write_file('one', '');
+$t->write_file('long', '');
 $t->write_file('js', '');
 $t->write_file('js-single', '');
 
@@ -188,6 +227,24 @@ like($r, qr/^x-all-ismobile: True\r$/m,
 	'The match of all evidence reads the User-Agent argument');
 like($r, qr/^x-ismobile: False\r$/m,
 	'A missing variable is not given the match of all evidence');
+
+###############################################################################
+# Test values that together are longer than a worker has room for.
+###############################################################################
+
+{
+	my $agent = $firefox . ' ' . 'x' x 380;
+	$r = get('/one', 'User-Agent' => $agent);
+	my ($one) = $r =~ /^x-one: (.*)\r$/m;
+	cmp_ok(60 * length($one // ''), '>', 20000, 'The list is long enough');
+	$r = get('/long', 'User-Agent' => $agent);
+	my ($values) = $r =~ /^x-long: (.*)\r$/m;
+	ok(($values // '') eq
+		join(',', ($one) x 30, 'False', ($one) x 30),
+		'Every value of a long list is given whole');
+	like($r, qr/^x-short: False\r$/m,
+		'The directive after a long list has its own value');
+}
 
 ###############################################################################
 # Test the Accept-CH header from a request's own match.

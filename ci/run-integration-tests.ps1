@@ -18,8 +18,8 @@ try {
     Write-Host "Setting up the JavaScript example"
     # Copy the example config
     Copy-Item examples/hash/jsExample/javascript.conf build/nginx.conf
-    # Set the data file
-    sed -i "s/51Degrees-LiteV4\.1\.hash/TAC-HashV41\.hash/g" build/nginx.conf
+    # Set the data file, which make install would otherwise fill in
+    sed -i "s!%%FILE_PATH%%!./cxx/data/device-detection/TAC-HashV41.hash!g" build/nginx.conf
     # Remove the documentation block
     sed -i "/\/\*\*/,/\*\//d" build/nginx.conf
     # A static build links the module into the Nginx binary, so remove the

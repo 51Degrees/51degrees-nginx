@@ -6,6 +6,8 @@
 
 Our User-Agent parser for NGINX supports Device Detection, browser detection, mobile detection, and crawler detection on-premise on Linux. IP Intelligence adds IP geolocation, including IP to country data.
 
+An alternative to MaxMind, IP2Location, IPinfo, DB-IP and Digital Element.
+
 It reads User-Agent and User-Agent Client Hints, HTTP request headers that carry browser and device information.
 
 ## Install
@@ -182,7 +184,7 @@ The latest releases of 51Degrees NGINX module can be found on [GitHub](https://g
 For the supported platforms and NGINX version, please check the [tested versions page](https://51degrees.com/documentation/_product_summaries__tested_versions.html?utm_source=github&utm_medium=readme&utm_campaign=51degrees-nginx&utm_content=readme.md&utm_term=latest-releases) for latest update. At the time of writing, the followings are tested by the continuous integration pipeline:
 - Platform Ubuntu (ubuntu-latest), 64bit.
 - NGINX version: 1.27.2, 1.27.4, 1.29.0, 1.29.3, 1.29.8 and 1.31.8
-- NGINX Plus release: R33, R34, R35, R36, 37.0.9.1 LTS and 37.3.1.1 CR. Each is built and tested on the open-source NGINX version its release is based on, and R36 is also tested against NGINX Plus itself, the newest release that passes NGINX's own pinned test suite.
+- NGINX Plus release: R33, R34, R35, R36, and the current PLS.37 LTS and Continuous Release (CR), as `ci/options.json` names them. Each is built and tested on the open-source NGINX version its release is based on, and R36 and the PLS.37 releases are also tested against NGINX Plus itself with NGINX's own test suite.
 
 Pre-built modules are published for the NGINX versions listed by the `all-versions` target in the Makefile. Older versions back to 1.19.0 are expected to work as the module accounts for API changes across this range, but they are no longer routinely tested.
 
@@ -248,6 +250,16 @@ will give a header named `x-device` with a value like `Desktop,Firefox,Ubuntu`. 
 ```
 giving three separate headers.
 
+Where a request comes with a header that a match directive sets, that header is taken out of the request before NGINX's own modules read it. So the header holds the module's value and nothing else, here and in a request that NGINX passes on. Names that differ only in case, or in a hyphen for an underscore, count as the same. For other modules that read the header, load the 51Degrees modules after them. Give the directives of the two 51Degrees modules different header names.
+
+This goes for the whole server block. A header that a directive in the `http` block, the server block, or any of its locations sets is taken out in every location of that server block, also where no data file is set. When NGINX sends a request on to another location, a header of the same name that another module has set is taken out too. A request that NGINX answers before its first phase, such as one it refuses with a 400 and no `error_page`, keeps its headers. The variable of a header that NGINX handles itself, such as `$http_x_forwarded_for`, isn't covered. A directive that sets a header device detection reads, such as `Sec-CH-UA-Platform`, takes that header out before the match, so give the header another name.
+
+The Device Detection module sets its headers once for a request, when it comes to its first location. They stay on the request when NGINX sends it on to another location, and the directives of that location set nothing. So for a location that is reached that way, such as one that `try_files` names, put the directive in the server block.
+
+The module sets no headers where NGINX changes the request before its first location. That's so for a `rewrite` in the server block that changes the URI, and for the error page of a `return` in the server block or of a request NGINX refuses, such as one with no `Host`. A directive in the server block doesn't set them there either.
+
+Where a `set` or an `if` in the server block reads the variable of such a header, NGINX keeps it with no value for the rest of the request. A request that NGINX passes on still has the module's value. So read the variable in the location instead.
+
 Values returned by `51D_match_ipi` take the form `"value":weight` where the weight is a number between 0 and 1 indicating the confidence the engine has in the value. A property may return more than one weighted value separated by a pipe. The double quotes are escaped with a backslash when set in a header.
 
 ## Examples
@@ -261,7 +273,7 @@ All examples are located in the `examples` folder. Device detection examples are
 |matchQuery.conf|Shows how to perform detection using input from http request query argument|
 |matchMetrics.conf|Shows how to obtain other match metrics of the detection such as drift, difference, method and etc...|
 |responseHeaders|Shows how to enable Client Hints support to request further evidence from User-Agent to provide more accurate detection. This will only be available from the 4.3.0 version onwards.|
-|jsExample|Shows how to use 51D_get_javascript* directive to get the JavaScript to obtain further evidences from the client. To run this example, start NGINX with the included `javascript.conf` set as the configuration file. Once NGINX fully start, open `index.html` in a browser to see that the screen width is now set correctly.|
+|jsExample|Shows how to use 51D_get_javascript* directive to get the JavaScript to obtain further evidences from the client. To run this example, run `make install _51DEGREES_EXAMPLE=jsExample/javascript` and then `./nginx`. Once NGINX has started, open `http://localhost:8888/jsExample/index.html` in a browser to see that the screen width is now set correctly.|
 <br>
 
 To run an example, `make install` writes the getting started example for `_51DEGREES_API` as `build/nginx.conf`, and `_51DEGREES_EXAMPLE` names another in `examples/hash`, for example `make install _51DEGREES_EXAMPLE=config`, filling in its data file and creating the file it serves. Each example's comment gives its request.
@@ -333,12 +345,13 @@ Every setting this repository reads is named `_51DEGREES_<NAME>`. Each one can b
 |`_51DEGREES_DD_PATH` *|The path of the Device Detection data file for the build, the tests, and the performance tests. When it is not set, the free Lite file in `cxx/data/device-detection` is used.|
 |`_51DEGREES_IPI_PATH` *|The path of the IP Intelligence data file, in the same way. When it is not set, a free file in `cxx/data/ip-intelligence` is used.|
 |`_51DEGREES_NGINX_VERSION` *|The version of NGINX to build.|
+|`_51DEGREES_NGINX_ARGS` *|More options for NGINX's `configure`.|
 |`_51DEGREES_API`|The module `make install` writes an example for and a static build links, which is `hash` (the default), `ipi`, or `mixed`.|
 |`_51DEGREES_EXAMPLE`|The example in `examples/hash` that `make install` writes as `build/nginx.conf`.|
 |`_51DEGREES_STATIC_BUILD` *|When set, links one module into the NGINX binary in place of building modules to load.|
 |`_51DEGREES_TEST_OUTPUT` *|The file a test run writes a JUnit report to. See [Test options](#test-options).|
 |`_51DEGREES_DONT_CLEAN_TESTS` *|When set, `make clean` keeps the NGINX tests downloaded into `tests/nginx-tests`.|
-|`_51DEGREES_WARNINGS_AS_ERRORS` *|When `true`, in any case, a warning stops the build, as in 51Degrees' own builds. Otherwise the build shows its warnings and goes on.|
+|`_51DEGREES_WARNINGS_AS_ERRORS` *|When `true`, in any case, a warning in the module's own sources stops the build, as in 51Degrees' own builds. Otherwise the build shows it and goes on. A warning in NGINX's sources never stops the build.|
 
 The names earlier releases used still work, and make warns with the name to use instead. Where both are set, the `_51DEGREES_` name is used. The earlier names will be removed in a future release.
 
@@ -359,13 +372,14 @@ The Docker example in `examples/curl` takes the build arguments `_51DEGREES_REPO
 
 The browser test of the JavaScript example takes the address of the page in `_51DEGREES_EXAMPLE_URL`, which the shared browser test suite reads.
 
-CI reads the secrets `_51DEGREES_LICENSE_KEY`, `NGINX_PLUS_KEY`, `NGINX_PLUS_CERT`, and `NGINX_PLUS_JWT_TOKEN`, which [ci/README.md](https://github.com/51Degrees/51degrees-nginx/blob/main/ci/README.md) describes.
+CI reads the secrets `_51DEGREES_LICENSE_KEY`, `CACHE_ENCRYPTION_KEY`, `NGINX_PLUS_KEY`, `NGINX_PLUS_CERT`, and `NGINX_PLUS_JWT_TOKEN`, which [ci/README.md](https://github.com/51Degrees/51degrees-nginx/blob/main/ci/README.md) describes.
 
 ## Test
 All tests are allocated in the `tests` folder.
 
 To be able to test the 51Degrees module the following libraries are required.
 - Perl 5 and prove Test::Harness
+- The Perl module URI::Escape, which the example tests use (`liburi-perl` on Ubuntu)
 - CMake 3.24 or above
 - .NET 10 SDK, Chrome and Firefox, for the browser test of the JavaScript example
 - curl
@@ -478,7 +492,7 @@ make test-examples _51DEGREES_DD_PATH=[Path to obtained data file] _51DEGREES_IP
 
 ### JavaScript and overrides example test
 The JavaScript and overrides example is tested in Chrome and Firefox by the `ModuleJavaScript` tests of the shared browser test suite, [selenium-api-tests](https://github.com/51Degrees/selenium-api-tests), which finds and starts the browsers and their drivers. `ci/run-integration-tests.ps1` checks the suite out beside this repository and runs it as below. The data file needs the ScreenPixelsWidthJavascript property, which the free Lite data file does not have.
-- Start NGINX with `javascript.conf` as described in the file itself, with `index.html` copied to `build/html/jsExample/index.html` so that NGINX serves the page as well.
+- Run `make install _51DEGREES_EXAMPLE=jsExample/javascript _51DEGREES_DD_PATH=[Path to obtained data file]` and then `./nginx`. `make install` also copies `index.html` to `build/html/jsExample/index.html`, so that NGINX serves the page as well.
 - Check out the suite beside this repository and run:
 ```
 git clone https://github.com/51Degrees/selenium-api-tests.git ../selenium-api-tests

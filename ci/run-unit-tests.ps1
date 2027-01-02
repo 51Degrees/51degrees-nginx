@@ -3,7 +3,9 @@ param(
     [string]$NginxVersion = "1.21.3",
     [string]$BuildMethod = "dynamic",
     [bool]$FullTests = $False,
-    [bool]$MemCheck = $False
+    [bool]$MemCheck = $False,
+    # The NGINX Plus release the full test suite runs against.
+    [string]$NginxPlusVersion
 )
 $ErrorActionPreference = "Stop"
 
@@ -39,20 +41,23 @@ try {
         # Some of NGINX's own tests give the old worker 6 seconds to exit after a
         # reload, which a GitHub runner does not always manage, with the module
         # loaded or not, so both full runs give them 30 seconds.
-        $wait = '(?m)for \(1 \.\. 30\) \{(\r?\n[^\n]*read_file\(''error\.log''\)[^\n]*exited with code)'
-        $patched = @()
-        foreach ($file in Get-ChildItem tests/nginx-tests -Filter *.t -ErrorAction SilentlyContinue) {
-            $text = Get-Content -Raw $file.FullName
-            if ($text -match $wait) {
-                Set-Content -NoNewline -Path $file.FullName -Value ($text -replace $wait, 'for (1 .. 150) {$1')
-                $patched += $file.Name
+        $extendWaits = {
+            $wait = '(?m)for \(1 \.\. 30\) \{(\r?\n[^\n]*read_file\(''error\.log''\)[^\n]*exited with code)'
+            $patched = @()
+            foreach ($file in Get-ChildItem tests/nginx-tests -Filter *.t -ErrorAction SilentlyContinue) {
+                $text = Get-Content -Raw $file.FullName
+                if ($text -match $wait) {
+                    Set-Content -NoNewline -Path $file.FullName -Value ($text -replace $wait, 'for (1 .. 150) {$1')
+                    $patched += $file.Name
+                }
+            }
+            if ($patched.Count -gt 0) {
+                Write-Host "The reload waits up to 30 seconds in $($patched -join ', ')"
+            } else {
+                Write-Host "::warning::No reload wait was found in NGINX's tests, so none is changed"
             }
         }
-        if ($patched.Count -gt 0) {
-            Write-Host "The reload waits up to 30 seconds in $($patched -join ', ')"
-        } else {
-            Write-Host "::warning::No reload wait was found in NGINX's tests, so none is changed"
-        }
+        & $extendWaits
 
         # If full tests are requested, then run the full test suite (NGINX core tests, with the module enabled)
         Write-Host "Running full NGINX unit tests"
@@ -61,6 +66,25 @@ try {
         # Now do the same with the NGINX Plus executable
         Write-Host "Running full NGINX unit tests against NGINX Plus"
 
+        # NGINX Plus has the nginx-tests commit of its own release. Checking it
+        # out puts back every file of the suite, so the waits are changed again,
+        # with the wait for NGINX's start, which make changed for the run above.
+        $plusCommit = & $PSScriptRoot/get-nginx-tests-commit.ps1 -NginxVersion $NginxVersion -NginxPlusVersion $NginxPlusVersion
+        Write-Host "nginx-tests commit for NGINX Plus $($NginxPlusVersion): $plusCommit"
+        git -C tests/nginx-tests reset --hard $plusCommit
+        if ($LASTEXITCODE -ne 0) { throw "nginx-tests has no commit $plusCommit" }
+        & $extendWaits
+        perl tests/start-wait.pl tests/nginx-tests/lib/Test/Nginx.pm
+
+        # NGINX Plus 37.0.x fails seven of control_api.t's subtests, about the
+        # control API's connection limit and request target parsing, which
+        # NGINX Plus 37.3.x passes. They are marked expected to fail on
+        # 37.0.x, and print a line if they pass.
+        $marked = @(& $PSScriptRoot/mark-control-api-todos.ps1 -Path tests/nginx-tests/control_api.t -NginxPlusVersion $NginxPlusVersion)
+        if ($marked.Count -gt 0) {
+            Write-Host "control_api.t subtests marked expected to fail on NGINX Plus $($NginxPlusVersion): $($marked -join ', ')"
+        }
+
         # For mgmt module we need to set permissions to nginx-mgmt-state
         sudo chmod -R a+xrw /var/lib
 
@@ -68,7 +92,7 @@ try {
         $env:TEST_NGINX_BINARY="/usr/sbin/nginx"
         $env:TEST_NGINX_GLOBALS="mgmt {license_token /etc/nginx/license.jwt;} load_module $repo/build/modules/ngx_http_51D_module.so;"
         $env:TEST_NGINX_GLOBALS_HTTP="51D_file_path $repo/cxx/data/device-detection/TAC-HashV41.hash;"
-        prove --formatter TAP::Formatter::JUnit -v tests/51degrees.t tests/51degrees_own_match.t tests/nginx-tests :: TAC-HashV41.hash > $results/${Name}_Full_Plus.xml || $($failed = $true)
+        prove --formatter TAP::Formatter::JUnit -v tests/51degrees.t tests/51degrees_own_match.t tests/51degrees_sent_headers.t tests/51degrees_memory.t tests/nginx-tests :: TAC-HashV41.hash > $results/${Name}_Full_Plus.xml || $($failed = $true)
         # Unset the environment variables for future tests.
         $env:TEST_NGINX_BINARY=""
         $env:TEST_NGINX_GLOBALS=""

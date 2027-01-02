@@ -304,6 +304,8 @@ its own name where it uses it. The `_51DEGREES_` prefix is only for the names
 a customer uses, so a secret that only CI uses, such as the NGINX Plus
 credentials `NGINX_PLUS_KEY`, `NGINX_PLUS_CERT` and `NGINX_PLUS_JWT_TOKEN`,
 keeps the name the organization holds it by, and only the CI scripts read it.
+A workflow that runs common-ci's fetch-assets action gives it
+`CACHE_ENCRYPTION_KEY`, also under the organization's name.
 `ci/names.Tests.ps1` checks these rules, and
 `ci/run-unit-tests.ps1` runs it.
 
@@ -312,7 +314,9 @@ The tests use NGINX's own test library, which `make` downloads into
 names a sanitizer. `tests/sanitizer-check.pl` leaves out one false warning,
 "ptrace appears to be blocked", which LeakSanitizer on Ubuntu 26.04 prints
 when an NGINX worker's SIGCHLD handler reaps the child that the sanitizer
-forks to try ptrace, before the sanitizer waits for it.
+forks to try ptrace, before the sanitizer waits for it. `tests/start-wait.pl`
+gives NGINX up to 90 seconds to start, where the library gives it 5, because
+the sanitizer build can take longer than that to load the data file.
 
 ## Versions
 
